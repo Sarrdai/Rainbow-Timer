@@ -317,8 +317,8 @@
 .party-balloon svg { display: block; width: 100%; height: auto; overflow: visible; }
 .party-balloon-body, .party-balloon-string { transform-box: fill-box; }
 /* Balloons can be popped by a click; the replacement floats up more gently */
-.party-balloon-body { pointer-events: auto; cursor: pointer; }
-.is-hidden .party-balloon-body, .is-exiting .party-balloon-body, .is-popping .party-balloon-body { pointer-events: none; }
+.party-balloon-target { pointer-events: auto; cursor: pointer; }
+.is-hidden .party-balloon-target, .is-exiting .party-balloon-target, .is-popping .party-balloon-target { pointer-events: none; }
 .party-balloon.is-fresh { animation: party-rise 1.8s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 
 /* Exit: lights go out one after another, balloons pop, everything that hangs falls to the floor and fades */

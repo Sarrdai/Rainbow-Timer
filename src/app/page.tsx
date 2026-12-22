@@ -6,13 +6,17 @@ import { Footer } from '@/components/footer';
 import { RainbowTimer } from '@/components/rainbow-timer';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { InfoButton } from '@/components/info-button';
+import { ExitFullscreenButton } from '@/components/exit-fullscreen-button';
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { cn } from '@/lib/utils';
 import { ConfettiLayer, confetti } from '@/components/confetti';
 import { sounds } from '@/lib/sounds';
+import { enterFullscreen, exitFullscreen, onFullscreenExit } from '@/services/fullscreen';
 
 export default function Home() {
+  // Real fullscreen chosen by the user: only the dial and the party remain, all controls are hidden
   const [manualFullscreen, setManualFullscreen] = useState(false);
+  // Compact layout for low windows, with controls
   const [isForcedFullscreen, setIsForcedFullscreen] = useState(false);
   const [isPartyMode, setIsPartyMode] = useState(false);
   
@@ -49,6 +53,8 @@ export default function Home() {
         }, 400);
         return () => clearTimeout(timer);
       }
+      // Left again before the timer had expanded
+      setIsTitleAndFooterVisible(true);
     }
     // `isTimerInFullscreen` is intentionally omitted from the dependency array
     // to prevent the effect from cancelling its own timeout mid-sequence.
@@ -67,6 +73,18 @@ export default function Home() {
 
     return () => window.removeEventListener('resize', handleResize);
   }, []);
+
+  const handleEnterFullscreen = useCallback(() => {
+    setManualFullscreen(true);
+    void enterFullscreen();
+  }, []);
+
+  const handleExitFullscreen = useCallback(() => {
+    setManualFullscreen(false);
+    void exitFullscreen();
+  }, []);
+
+  useEffect(() => onFullscreenExit(handleExitFullscreen), [handleExitFullscreen]);
 
   const handleTitleBurst = (x: number, y: number) => {
     const enteringParty = !isPartyMode;
@@ -94,9 +112,9 @@ export default function Home() {
   const handleTitleClick = (e: React.MouseEvent<HTMLDivElement>) => handleTitleBurst(e.clientX, e.clientY);
 
   return (
-    <main className="relative h-dvh w-full overflow-hidden">
+    <main className={cn("relative h-dvh w-full overflow-hidden", manualFullscreen && "touch-none select-none")}>
       <ConfettiLayer />
-      <PartyDecoration active={isPartyMode} visible={isTitleAndFooterVisible} avoidRef={titleRef} onBalloonPop={handleBalloonPop} />
+      <PartyDecoration active={isPartyMode} visible={manualFullscreen || !isForcedFullscreen} immersive={manualFullscreen} avoidRef={titleRef} onBalloonPop={handleBalloonPop} />
 
       {/* Title: fixed above the viewport-centered dial.
           Dial half-sizes per breakpoint: 160 / 175 / 195 / 215 / 230 px
@@ -131,14 +149,18 @@ export default function Home() {
 
       <RainbowTimer
         isFullscreen={isTimerInFullscreen}
-        onFullscreenChange={setManualFullscreen}
+        isImmersive={manualFullscreen}
+        onEnterFullscreen={handleEnterFullscreen}
         isPartyMode={isPartyMode}
         isForcedFullscreen={isForcedFullscreen}
         titleRef={titleRef}
       />
 
-      <InfoButton className="fixed left-4 top-[max(1rem,env(safe-area-inset-top))] z-[55]" />
-      <ThemeToggle className="fixed right-4 top-[max(1rem,env(safe-area-inset-top))] z-[55]" />
+      <InfoButton className={cn("fixed left-4 top-[max(1rem,env(safe-area-inset-top))] z-[55]", manualFullscreen && "invisible")} />
+      <ThemeToggle className={cn("fixed right-4 top-[max(1rem,env(safe-area-inset-top))] z-[55]", manualFullscreen && "invisible")} />
+      {manualFullscreen && (
+        <ExitFullscreenButton onExit={handleExitFullscreen} className="fixed right-4 top-[max(1rem,env(safe-area-inset-top))] z-[55]" />
+      )}
 
       <div className={cn("fixed bottom-4 left-1/2 -translate-x-1/2 w-full transition-opacity duration-200", !isTitleAndFooterVisible && "pointer-events-none opacity-0")}>
         <Footer />

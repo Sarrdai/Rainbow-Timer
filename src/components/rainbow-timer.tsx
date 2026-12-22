@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Maximize, Minimize, Volume2, VolumeX } from 'lucide-react';
+import { Maximize, Volume2, VolumeX } from 'lucide-react';
 import { confetti } from './confetti';
 import { RAINBOW_COLORS } from '@/lib/palette';
 import { sounds } from '@/lib/sounds';
@@ -73,14 +73,17 @@ const iconButtonClass = "flex h-11 w-11 items-center justify-center rounded-full
 const pillClass = "flex items-center gap-1.5 rounded-full p-1.5 shadow-[0_4px_14px_var(--control-shadow)]";
 
 interface RainbowTimerProps {
+    /** Large dial */
     isFullscreen: boolean;
-    onFullscreenChange: (isFs: boolean) => void;
+    /** Real fullscreen: all controls are hidden */
+    isImmersive: boolean;
+    onEnterFullscreen: () => void;
     isPartyMode: boolean;
     isForcedFullscreen: boolean;
     titleRef: React.RefObject<HTMLDivElement | null>;
 }
 
-export function RainbowTimer({ isFullscreen, onFullscreenChange, isPartyMode, isForcedFullscreen, titleRef }: RainbowTimerProps) {
+export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isPartyMode, isForcedFullscreen, titleRef }: RainbowTimerProps) {
     const [hasMounted, setHasMounted] = useState(false);
     const [angle, setAngle] = useState(0);
     const angleRef = useRef(angle);
@@ -428,16 +431,6 @@ export function RainbowTimer({ isFullscreen, onFullscreenChange, isPartyMode, is
         const timeout = setTimeout(() => setExplosionParticles([]), 700);
         return () => clearTimeout(timeout);
     }, [timeUnit]);
-
-    const handleFullscreenToggle = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        e.preventDefault();
-        onFullscreenChange(!isFullscreen);
-    };
-
-    const handleBackdropClick = () => {
-        if (isFullscreen && !isForcedFullscreen) onFullscreenChange(false);
-    };
 
     useEffect(() => {
         if (!isNativePlatform()) return;
@@ -977,6 +970,18 @@ export function RainbowTimer({ isFullscreen, onFullscreenChange, isPartyMode, is
         </button>
     );
 
+    const fullscreenButton = (
+        <button
+            type="button"
+            className={iconButtonClass}
+            style={{ color: 'var(--control-icon)' }}
+            onClick={onEnterFullscreen}
+            aria-label="Fullscreen"
+        >
+            <Maximize className="h-[22px] w-[22px]" />
+        </button>
+    );
+
     const unitSwitch = (
         <TimeUnitSwitch
             mode={displayUnitModeForSwitch}
@@ -988,17 +993,7 @@ export function RainbowTimer({ isFullscreen, onFullscreenChange, isPartyMode, is
   return (
     <>
         {/* Dial wrapper: always fixed at viewport center so the dial center never jumps during transitions */}
-        <div className={cn(
-            "fixed inset-0 z-40 flex items-center justify-center",
-            !isFullscreen && "pointer-events-none"
-        )}>
-                <div
-                    className={cn(
-                        "absolute inset-0 bg-background/90 backdrop-blur-sm transition-opacity duration-400 ease-in-out",
-                        isFullscreen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
-                    )}
-                    onClick={handleBackdropClick}
-                />
+        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center">
                 <div
                     ref={containerRef}
                     data-dial-container="true"
@@ -1011,7 +1006,10 @@ export function RainbowTimer({ isFullscreen, onFullscreenChange, isPartyMode, is
                     aria-valuetext={ariaValueText}
                     className={cn(
                         "relative aspect-square touch-none select-none rounded-full transition-[width] duration-400 ease-in-out pointer-events-auto focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/40",
-                        isFullscreen ? "w-[80vmin]" : "w-[320px] sm:w-[350px] md:w-[390px] lg:w-[430px] xl:w-[460px]"
+                        isImmersive && isFullscreen
+                            // Leaves room for the caption, and for the balloons beside the dial on wide screens
+                            ? "w-[min(94vw,80dvh)] min-[600px]:w-[min(64vw,80dvh)]"
+                            : isFullscreen ? "w-[80vmin]" : "w-[320px] sm:w-[350px] md:w-[390px] lg:w-[430px] xl:w-[460px]"
                     )}
                     onMouseDown={handleInteractionStart}
                     onTouchStart={handleInteractionStart}
@@ -1045,12 +1043,13 @@ export function RainbowTimer({ isFullscreen, onFullscreenChange, isPartyMode, is
                 </div>
         </div>
 
-        {hasMounted && (
+        {hasMounted && !isImmersive && (
             isForcedFullscreen ? (
-                /* Forced fullscreen (low height): sound bottom-left, unit switch bottom-right */
+                /* Forced fullscreen (low height): sound and fullscreen bottom-left, unit switch bottom-right */
                 <>
                     <div className={cn(pillClass, "fixed z-50 bottom-4 left-4")} style={{ background: 'var(--control-bg)' }}>
                         {muteButton}
+                        {fullscreenButton}
                     </div>
                     <div className={cn(pillClass, "fixed z-50 bottom-4 right-4")} style={{ background: 'var(--control-bg)' }}>
                         {unitSwitch}
@@ -1060,15 +1059,7 @@ export function RainbowTimer({ isFullscreen, onFullscreenChange, isPartyMode, is
                 <div className={cn(pillClass, "fixed z-50 bottom-14 left-1/2 -translate-x-1/2")} style={{ background: 'var(--control-bg)' }}>
                     {muteButton}
                     {unitSwitch}
-                    <button
-                        type="button"
-                        className={iconButtonClass}
-                        style={{ color: 'var(--control-icon)' }}
-                        onClick={handleFullscreenToggle}
-                        aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                    >
-                        {isFullscreen ? <Minimize className="h-[22px] w-[22px]" /> : <Maximize className="h-[22px] w-[22px]" />}
-                    </button>
+                    {fullscreenButton}
                 </div>
             )
         )}
