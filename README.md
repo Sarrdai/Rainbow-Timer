@@ -5,7 +5,7 @@ A beautiful, colorful timer application with native iOS and Android support.
 ## 🌈 Features
 
 - **Visual Timer**: Beautiful rainbow-colored circular timer interface
-- **Dual Modes**: Switch between minutes (1-60) and seconds (1-60) views
+- **Three Modes**: Minutes (1-60), seconds (1-60) and hours (1-12). In hour mode every hour is a rainbow of its own, and they empty one after another
 - **Native Apps**: Full iOS and Android native app support with Capacitor
 - **Reliable Notifications**:
   - iOS: Time-sensitive notifications with custom alarm sound

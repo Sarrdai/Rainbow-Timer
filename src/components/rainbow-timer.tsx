@@ -10,8 +10,9 @@ import { TimeUnitSwitch } from './time-unit-switch';
 import { Dial, type DialHint, type HubContent, type Particle } from './timer/dial';
 import {
     type TimeUnit, LABEL_RADIUS, MAX_TIME_MS, SNAP_UNIT_MS,
-    angleToMs, msToAngle, snapAngle, polarToCartesian,
+    angleToMs, msToAngle, snapAngle, isOnDialFace, polarToCartesian,
     formatClock, formatSetValue, formatSpoken,
+    HOUR_MS, HOUR_SLOTS_MAX, hourSlotsFor, locateOnHourRow,
 } from './timer/geometry';
 import { useAnimatedProgress } from './timer/use-animated-progress';
 import {
@@ -42,13 +43,21 @@ const KEYBOARD_START_DELAY_MS = 1000;
 const HINT_SEEN_KEY = 'rainbowTimerHintSeen';
 const HINT_PLAY_MS = 4300;
 const IDLE_CAPTION = 'Drag the handle clockwise, or tap a number';
+const IDLE_CAPTION_HR = 'Tap an hour, or drag around a circle';
+// Hour circles are small: a finger may wobble this far and still tap
+const TAP_SLOP_PX = 8;
 
 interface StoredTimer {
     endTime?: number;
     duration?: number;
     pausedRemaining?: number;
     unit?: TimeUnit;
+    /** Hour mode: number of circles, including the ones that are already empty */
+    hourSlots?: number;
 }
+
+const formatTimeOfDay = (timestamp: number) =>
+    new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 /** Position of a mouse click or touch */
 const tapPoint = (e: MouseEvent | TouchEvent) => {
@@ -75,7 +84,7 @@ const pillClass = "flex items-center gap-1.5 rounded-full p-1.5 shadow-[0_4px_14
 interface RainbowTimerProps {
     /** Large dial */
     isFullscreen: boolean;
-    /** Real fullscreen: all controls are hidden */
+    /** Real fullscreen: all controls are hidden and the time is locked */
     isImmersive: boolean;
     onEnterFullscreen: () => void;
     isPartyMode: boolean;
@@ -106,7 +115,10 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
     const svgRef = useRef<SVGSVGElement>(null);
     const countdownFrameId = useRef<number | null>(null);
     const lastDragAngle = useRef<number | null>(null);
-    const interactionStartRef = useRef<{ time: number, angle: number, wasRunning: boolean } | null>(null);
+    // Hour mode: circle being dragged, and the unclamped angle on it
+    const hourDragRef = useRef<{ index: number; angle: number } | null>(null);
+    /** `remaining`: remaining ms of a running timer, else null */
+    const interactionStartRef = useRef<{ time: number, x: number, y: number, remaining: number | null } | null>(null);
     const quickSetAnimationId = useRef<number | null>(null);
     const snapTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const keyboardStartTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -146,6 +158,16 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
     const [isTransitioningToAutoSec, setIsTransitioningToAutoSec] = useState(false);
     const [isTransitioningToAutoMin, setIsTransitioningToAutoMin] = useState(false);
 
+    // Circles of the hour row; null while no time is set: all of them
+    const [hourSlots, setHourSlots] = useState<number | null>(null);
+    const hourCount = timeUnit === 'hr'
+        ? Math.max(hourSlots ?? HOUR_SLOTS_MAX, hourSlotsFor(angleToMs(angle, 'hr')))
+        : hourSlots ?? HOUR_SLOTS_MAX;
+    const hourCountRef = useRef(hourCount);
+    hourCountRef.current = hourCount;
+
+    const isLockedRef = useRef(isImmersive);
+    isLockedRef.current = isImmersive;
     const isPartyModeRef = useRef(isPartyMode);
     isPartyModeRef.current = isPartyMode;
     const timeUnitRef = useRef(timeUnit);
@@ -265,10 +287,11 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         cancelSettingAnimations();
         setIsPaused(false);
         setIsKeyboardSetting(false);
+        setHourSlots(null);
         writeStorage(null);
     }, [pauseTimer, cancelSettingAnimations]);
 
-    const startTimer = useCallback(async (duration: number) => {
+    const startTimer = useCallback(async (duration: number, slots = hourSlotsFor(duration)) => {
         // Check battery optimization on Android on first timer start
         if (isAndroid() && shouldShowBatteryDialog()) {
           try {
@@ -289,8 +312,9 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         const now = Date.now();
         const endTime = now + duration;
         setTimeData({ startTime: now, duration });
+        setHourSlots(slots);
         setRemainingSec(Math.ceil(duration / 1000));
-        writeStorage({ endTime, duration, unit: timeUnitRef.current });
+        writeStorage({ endTime, duration, unit: timeUnitRef.current, hourSlots: slots });
 
         // Schedule end-of-timer alarm notification (only when not muted)
         if (isNativePlatform() && !isMutedRef.current) {
@@ -311,7 +335,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         setIsPaused(true);
         setRemainingSec(Math.ceil(remaining / 1000));
         setAngle(msToAngle(remaining, timeUnitRef.current));
-        writeStorage({ pausedRemaining: remaining, unit: timeUnitRef.current });
+        writeStorage({ pausedRemaining: remaining, unit: timeUnitRef.current, hourSlots: hourCountRef.current });
     }, [pauseTimer]);
 
     const togglePause = useCallback(() => {
@@ -319,7 +343,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
             stopCelebrationAndReset();
             return;
         }
-        if (isPausedRef.current) startTimer(pausedRemainingRef.current);
+        if (isPausedRef.current) startTimer(pausedRemainingRef.current, hourCountRef.current);
         else if (timeDataRef.current) pauseExplicit();
         else if (angleRef.current > 0) startTimerFromAngle(angleRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -373,11 +397,12 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
       try {
         const storedData = localStorage.getItem(TIMER_STORAGE_KEY);
         if (!storedData) return;
-        const { endTime, duration, pausedRemaining, unit }: StoredTimer = JSON.parse(storedData);
+        const { endTime, duration, pausedRemaining, unit, hourSlots: storedSlots }: StoredTimer = JSON.parse(storedData);
         const currentUnit = unit || 'min';
 
         if (pausedRemaining && pausedRemaining > 0) {
             setTimeUnit(currentUnit);
+            setHourSlots(storedSlots ?? hourSlotsFor(pausedRemaining));
             setIsDetailView(currentUnit === 'sec');
             pausedRemainingRef.current = pausedRemaining;
             setIsPaused(true);
@@ -389,6 +414,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         const remaining = (endTime ?? 0) - Date.now();
         if (remaining > 0 && duration && duration > 0) {
             setTimeUnit(currentUnit);
+            setHourSlots(storedSlots ?? hourSlotsFor(duration));
             setIsDetailView(currentUnit === 'sec');
             setTimeData({ startTime: Date.now() - (duration - remaining), duration });
         } else {
@@ -471,8 +497,9 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
                 if (!td) return;
                 const remaining = td.duration - (Date.now() - td.startTime);
                 if (remaining > 0) {
-                    // maxTimeMs: reference cycle matching the rainbow fill reference.
-                    startTimerForegroundService(Date.now() + remaining, td.duration, MAX_TIME_MS[timeUnitRef.current]);
+                    // maxTimeMs: reference cycle matching the rainbow fill reference. In hour mode a
+                    // rainbow is one hour too: the icon stays full until the last hour.
+                    startTimerForegroundService(Date.now() + remaining, td.duration, MAX_TIME_MS[timeUnitRef.current === 'sec' ? 'sec' : 'min']);
                 }
             } else if (document.visibilityState === 'visible') {
                 stopTimerForegroundService();
@@ -501,6 +528,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         stopCelebrationAndReset(e);
         return;
       }
+      if (isLockedRef.current) return;
 
       wasAutoSwitchedToMinRef.current = false;
       cancelAllTimersAndAnimations();
@@ -543,22 +571,45 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
           return;
         }
 
-        const wasRunning = !!timeDataRef.current;
+        if (isLockedRef.current) return;
+
+        // Only the dial face and the handle (which overlaps its edge) start a drag. An ongoing drag may leave the face.
+        const point = tapPoint(e.nativeEvent as MouseEvent | TouchEvent);
+        const onHandle = !!(e.target as Element).closest('[data-dial-handle]');
+        if (!point) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const isHourMode = timeUnitRef.current === 'hr';
+        const isOnFace = isHourMode
+            ? locateOnHourRow(point.x, point.y, rect, hourCountRef.current).nearest.distance <= 1
+            : isOnDialFace(point.x, point.y, rect);
+        if (!onHandle && !isOnFace) return;
+
+        const td = timeDataRef.current;
+        const remaining = td ? Math.max(0, td.duration - (Date.now() - td.startTime)) : null;
         pauseTimer();
         setIsPaused(false);
         setIsKeyboardSetting(false);
 
-        if (wasAutoSwitchedRef.current) resetAutoSwitchMode();
+        if (wasAutoSwitchedRef.current) {
+            // Back to the minute dial, even if the timer was set in hours: the dial under the finger stays
+            wasAutoSwitchedRef.current = false;
+            setTimeUnit('min');
+            setIsDetailView(false);
+        }
 
         cancelSettingAnimations();
-        interactionStartRef.current = { time: Date.now(), angle: angleRef.current, wasRunning };
+        interactionStartRef.current = { time: Date.now(), x: point.x, y: point.y, remaining };
+        // Grabbing the handle continues from the current time, anywhere else the pointer sets it
+        const hours = angleToMs(angleRef.current, 'hr') / HOUR_MS;
+        const index = hourSlotsFor(hours * HOUR_MS) - 1;
+        hourDragRef.current = isHourMode && onHandle ? { index, angle: (hours - index) * 360 } : null;
         setIsDragging(true);
         lastDragAngle.current = null;
 
         // Fire-and-forget: audio init must not block drag start
         void sounds.warmUp();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [pauseTimer, cancelSettingAnimations, resetAutoSwitchMode, stopCelebrationAndReset]);
+    }, [pauseTimer, cancelSettingAnimations, stopCelebrationAndReset]);
 
     const handleInteractionMove = useCallback((e: MouseEvent | TouchEvent) => {
       if (!isDraggingRef.current || !containerRef.current) return;
@@ -569,11 +620,46 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
 
       if ('touches' in e && e.cancelable) e.preventDefault();
 
-      interactionStartRef.current = null;
-
       const point = 'touches' in e ? e.touches[0] : e;
       if (!point) return;
       const rect = containerRef.current.getBoundingClientRect();
+      const isHourMode = timeUnitRef.current === 'hr';
+
+      const start = interactionStartRef.current;
+      if (isHourMode && start && Math.hypot(point.clientX - start.x, point.clientY - start.y) < TAP_SLOP_PX) return;
+      interactionStartRef.current = null;
+
+      // Snap to the unit step when the finger rests
+      const scheduleSnap = () => {
+        if (snapTimeoutRef.current) clearTimeout(snapTimeoutRef.current);
+        snapTimeoutRef.current = setTimeout(() => {
+          if (!isDraggingRef.current) return;
+          animateAngle(snapAngle(angleRef.current, timeUnitRef.current), false);
+        }, 800);
+      };
+
+      if (isHourMode) {
+        const { nearest, at } = locateOnHourRow(point.clientX, point.clientY, rect, hourCountRef.current);
+        const drag = hourDragRef.current;
+        let next: { index: number; angle: number };
+        if (!drag || (nearest.index !== drag.index && nearest.distance < 0.75)) {
+          // Circles touch each other: only well inside another circle the drag moves over to it
+          next = { index: nearest.index, angle: nearest.angle };
+        } else {
+          const here = at(drag.index);
+          if (here.distance < 0.2) return; // angles are erratic at the center
+          let delta = (here.angle - drag.angle) % 360;
+          if (delta > 180) delta -= 360;
+          else if (delta < -180) delta += 360;
+          // Beyond 12 o'clock the circle stays full or empty instead of starting over
+          next = { index: drag.index, angle: Math.min(450, Math.max(-90, drag.angle + delta)) };
+        }
+        hourDragRef.current = next;
+        setAngle(msToAngle((next.index + Math.min(1, Math.max(0, next.angle / 360))) * HOUR_MS, 'hr'));
+        scheduleSnap();
+        return;
+      }
+
       const x = point.clientX - rect.left - rect.width / 2;
       const y = point.clientY - rect.top - rect.height / 2;
 
@@ -590,12 +676,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
 
       setAngle(prevAngle => Math.min(360, Math.max(0, prevAngle + deltaAngle)));
 
-      // Snap to the unit step when the finger rests
-      if (snapTimeoutRef.current) clearTimeout(snapTimeoutRef.current);
-      snapTimeoutRef.current = setTimeout(() => {
-        if (!isDraggingRef.current) return;
-        animateAngle(snapAngle(angleRef.current, timeUnitRef.current), false);
-      }, 800);
+      scheduleSnap();
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [animateAngle, cancelSettingAnimations]);
 
@@ -612,12 +693,20 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         const startInfo = interactionStartRef.current;
         interactionStartRef.current = null;
 
-        if (startInfo && (Date.now() - startInfo.time) < 200) {
+        // Hour circles don't move the time while pressed, so there a longer press is a tap as well
+        const isHourMode = timeUnitRef.current === 'hr';
+        if (startInfo && (isHourMode || (Date.now() - startInfo.time) < 200)) {
             if (isCelebrationInProgress(false)) return;
-            if (startInfo.wasRunning) {
+            if (startInfo.remaining !== null) {
                 // Tap on a running dial: keep running
-                setAngle(startInfo.angle);
-                startTimerFromAngle(startInfo.angle);
+                startTimer(startInfo.remaining, hourCountRef.current);
+                return;
+            }
+            const rect = containerRef.current?.getBoundingClientRect();
+            if (isHourMode && rect) {
+                // Tap on a circle: fill up to and including it
+                const { nearest } = locateOnHourRow(startInfo.x, startInfo.y, rect, hourCountRef.current);
+                animateAngle(msToAngle((nearest.index + 1) * HOUR_MS, 'hr'), true);
                 return;
             }
             animateAngle(0, true);
@@ -628,9 +717,12 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
             animateAngle(snapAngle(angleRef.current, timeUnitRef.current), true);
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [animateAngle, startTimerFromAngle]);
+    }, [animateAngle, startTimer]);
 
     const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+        // Locked: keys can still end a celebration, but not change the time
+        if (isLockedRef.current && !isCelebrationInProgress()) return;
+
         const unit = timeUnitRef.current;
         const stepAngle = msToAngle(SNAP_UNIT_MS[unit], unit);
         let target: number;
@@ -810,6 +902,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
                 setAngle(0);
                 setRemainingSec(0);
                 setTimeData(null);
+                setHourSlots(null);
                 resetAutoSwitchMode();
                 writeStorage(null);
 
@@ -841,8 +934,8 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         };
     }, [timeData, resetAutoSwitchMode, celebrate, isTransitioningToAutoSec, isTransitioningToAutoMin]);
 
-    // Transition into an auto mode: sweep the rainbow to 0, then show the remaining time
-    // on the finer scale (min → sec or hr → min).
+    // Transition into an auto mode. min → sec: sweep the rainbow to 0, then show the remaining time on the
+    // finer scale. hr → min: the scale stays the same, the last hour circle just grows into the dial.
     useEffect(() => {
         const target: TimeUnit | null = isTransitioningToAutoSec ? 'sec' : isTransitioningToAutoMin ? 'min' : null;
         if (!target) return;
@@ -852,7 +945,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
             countdownFrameId.current = null;
         }
 
-        const DURATION = 500;
+        const DURATION = target === 'min' ? 1 : 500;
         let animationStartTime: number | null = null;
         const startAngle = angleRef.current;
 
@@ -876,6 +969,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
                 } else {
                     wasAutoSwitchedToMinRef.current = true;
                     setTimeUnit('min');
+                    setHourSlots(1);
                     setIsDetailView(false);
                     // Update Android notification to use min-mode reference cycle
                     if (isAndroid()) updateTimerNotification(remaining, MAX_TIME_MS.min);
@@ -912,8 +1006,8 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
 
     // Nothing set, running, paused or celebrating
     const isHintIdle = !isRunning && !isPaused && !isDragging && !isKeyboardSetting && angle === 0
-        && !hideRainbow && !isAlarmPlaying && !isRaining;
-    const hint: DialHint = isHintIdle && hintPhase !== 'done' ? hintPhase : 'none';
+        && !hideRainbow && !isAlarmPlaying && !isRaining && !isImmersive;
+    const hint: DialHint = isHintIdle && timeUnit !== 'hr' && hintPhase !== 'done' ? hintPhase : 'none';
 
     useEffect(() => {
         if (!hasMounted) return;
@@ -943,16 +1037,20 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
 
     const endTimeLabel = useMemo(() => {
         if (!timeData) return '';
-        return new Date(timeData.startTime + timeData.duration).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        return formatTimeOfDay(timeData.startTime + timeData.duration);
     }, [timeData]);
 
+    // While setting, preview when the timer would end if started now
+    const setEndLabel = isSetting && setMs > 0 ? `ends at ${formatTimeOfDay(Date.now() + setMs)}` : '';
+    const withSetEnd = (action: string) => (setEndLabel ? `${setEndLabel} – ${action}` : action);
+
     const caption = hideRainbow ? ''
-        : isDragging ? 'release to start'
-        : isKeyboardSetting ? 'press Enter to start'
-        : isPaused ? 'paused – tap the center to resume'
+        : isDragging ? withSetEnd('release to start')
+        : isKeyboardSetting ? withSetEnd('press Enter to start')
+        : isPaused ? (isImmersive ? 'paused – exit fullscreen to resume' : 'paused – tap the center to resume')
         : isRunning ? `ends at ${endTimeLabel}`
-        : isHintIdle ? IDLE_CAPTION
-        : '';
+        : isHintIdle ? (timeUnit === 'hr' ? IDLE_CAPTION_HR : IDLE_CAPTION)
+        : setEndLabel;
 
     const ariaMax = timeUnit === 'hr' ? 12 : 60;
     const ariaUnit = timeUnit === 'hr' ? 'hours' : timeUnit === 'min' ? 'minutes' : 'seconds';
@@ -1000,6 +1098,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
                     role="slider"
                     tabIndex={0}
                     aria-label={`Timer (${ariaUnit})`}
+                    aria-readonly={isImmersive}
                     aria-valuemin={0}
                     aria-valuemax={ariaMax}
                     aria-valuenow={Math.round((angle / 360) * ariaMax * 10) / 10}
@@ -1018,6 +1117,9 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
                     {hasMounted && (
                         <Dial
                             angle={angle}
+                            isHourMode={timeUnit === 'hr'}
+                            hours={angleToMs(angle, timeUnit === 'hr' ? 'hr' : 'min') / HOUR_MS}
+                            hourCount={hourCount}
                             secModeProgress={secModeProgress}
                             hrModeProgress={hrModeProgress}
                             showElapsed={isDetailView && wasAutoSwitchedRef.current}
@@ -1025,9 +1127,10 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
                             hint={hint}
                             hoverHandle={isHintIdle}
                             isDragging={isDragging}
+                            locked={isImmersive}
                             particles={explosionParticles}
                             hub={hub}
-                            hubInteractive={isRunning || isPaused}
+                            hubInteractive={(isRunning || isPaused) && !isImmersive}
                             onHubActivate={togglePause}
                             onQuickSet={handleQuickSet}
                             svgRef={svgRef}
