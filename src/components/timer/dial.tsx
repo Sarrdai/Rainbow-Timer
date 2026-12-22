@@ -6,6 +6,7 @@ import {
     CENTER, DIAL_RADIUS, HUB_RADIUS, KNOB_ACTIVE_RADIUS, KNOB_RADIUS, LABEL_RADIUS, RING_RADII,
     TICK_END_RADIUS, TICK_START_RADIUS, BAND_WIDTH, labelColor, polarToCartesian, ringColor,
 } from './geometry';
+import { HourRow } from './hour-row';
 
 export interface Particle {
     key: string;
@@ -30,33 +31,31 @@ const NO_POINTER: React.CSSProperties = { pointerEvents: 'none' };
 
 interface MarkingsProps {
     secModeProgress: number;
-    hrModeProgress: number;
     waveHint: boolean;
     onQuickSet: (e: React.MouseEvent | React.TouchEvent, minValue: number) => void;
 }
 
 /** Static dial face: background, ticks and numbers. Only re-renders on mode transitions. */
-const DialMarkings = memo(function DialMarkings({ secModeProgress, hrModeProgress, waveHint, onQuickSet }: MarkingsProps) {
+const DialMarkings = memo(function DialMarkings({ secModeProgress, waveHint, onQuickSet }: MarkingsProps) {
     return (
         <>
             <circle cx={CENTER} cy={CENTER} r={DIAL_RADIUS} style={{ fill: 'var(--dial-face)', pointerEvents: 'none' }} />
 
-            {/* Small min/sec ticks (shrink toward outer edge in hr mode) */}
-            {hrModeProgress < 1 && Array.from({ length: 60 }).map((_, i) => {
+            {/* Small min/sec ticks */}
+            {Array.from({ length: 60 }).map((_, i) => {
                 if ((i + 1) % 5 === 0) return null;
                 const tickAngle = (i + 1) * 6;
-                const baseInner = DIAL_RADIUS - 5 - 2.5 * secModeProgress;
-                const innerRadius = baseInner + (TICK_END_RADIUS - baseInner) * hrModeProgress;
+                const innerRadius = DIAL_RADIUS - 5 - 2.5 * secModeProgress;
                 const start = polarToCartesian(innerRadius, tickAngle);
                 const end = polarToCartesian(TICK_END_RADIUS, tickAngle);
                 return <line key={`minute-tick-${i}`} x1={start.x} y1={start.y} x2={end.x} y2={end.y} stroke={INK} strokeWidth="1" style={NO_POINTER} />;
             })}
 
-            {/* 12 major ticks with quick-set labels, cross-fading between min and hr mode */}
+            {/* 12 major ticks with quick-set labels */}
             {Array.from({ length: 12 }).map((_, i) => {
                 const tickAngle = (i + 1) * 30;
                 const minValue = (i + 1) * 5;
-                const innerRadius = TICK_START_RADIUS - 4 * secModeProgress * (1 - hrModeProgress);
+                const innerRadius = TICK_START_RADIUS - 4 * secModeProgress;
                 const start = polarToCartesian(innerRadius, tickAngle);
                 const end = polarToCartesian(TICK_END_RADIUS, tickAngle);
                 const labelPos = polarToCartesian(LABEL_RADIUS, tickAngle);
@@ -70,12 +69,11 @@ const DialMarkings = memo(function DialMarkings({ secModeProgress, hrModeProgres
                     >
                         {/* Larger invisible hit area for the label */}
                         <circle cx={labelPos.x} cy={labelPos.y} r="13" fill="transparent" />
-                        <line x1={start.x} y1={start.y} x2={end.x} y2={end.y} stroke={INK} strokeWidth={2 + 1.5 * hrModeProgress} />
+                        <line x1={start.x} y1={start.y} x2={end.x} y2={end.y} stroke={INK} strokeWidth="2" />
                         <text
                             x={labelPos.x} y={labelPos.y}
                             textAnchor="middle" dominantBaseline="middle"
                             fontWeight="bold" fontSize="14"
-                            opacity={1 - hrModeProgress}
                             className={cn("transition-transform duration-150 ease-in-out group-hover:scale-125 group-active:scale-90", waveHint && "dial-hint-wave")}
                             style={waveHint ? { ...labelStyle, animationDelay: `${(i + 1) * 0.14}s` } : labelStyle}
                         >
@@ -88,46 +86,15 @@ const DialMarkings = memo(function DialMarkings({ secModeProgress, hrModeProgres
                                 <tspan style={{ fill: labelColor(i + 1) }}>{minValue}</tspan>
                             )}
                         </text>
-                        {hrModeProgress > 0 && (
-                            <text
-                                x={labelPos.x} y={labelPos.y}
-                                textAnchor="middle" dominantBaseline="middle"
-                                fontWeight="bold" fontSize="14"
-                                opacity={hrModeProgress}
-                                className="transition-transform duration-150 ease-in-out group-hover:scale-125 group-active:scale-90"
-                                style={{ ...labelStyle, fill: labelColor(i) }}
-                            >
-                                {i + 1}
-                            </text>
-                        )}
                     </g>
                 );
             })}
 
             {/* Half-second dot markers (sec mode) */}
-            {secModeProgress > 0 && hrModeProgress < 1 && Array.from({ length: 60 }).map((_, i) => {
-                const baseRadius = DIAL_RADIUS - (5 + 2.5 * secModeProgress) / 2;
-                const dotRadius = baseRadius + (DIAL_RADIUS - baseRadius) * hrModeProgress;
+            {secModeProgress > 0 && Array.from({ length: 60 }).map((_, i) => {
+                const dotRadius = DIAL_RADIUS - (5 + 2.5 * secModeProgress) / 2;
                 const dotPos = polarToCartesian(dotRadius, 3 + i * 6);
-                return <circle key={`half-sec-dot-${i}`} cx={dotPos.x} cy={dotPos.y} r={1.125 * secModeProgress * (1 - hrModeProgress)} fill={INK} style={NO_POINTER} />;
-            })}
-
-            {/* Hr mode micro-ticks (2.5°, skipping 7.5° positions) */}
-            {hrModeProgress > 0 && Array.from({ length: 144 }).map((_, i) => {
-                if ((i + 1) % 3 === 0) return null;
-                const tickAngle = (i + 1) * 2.5;
-                const start = polarToCartesian(DIAL_RADIUS - 3 * hrModeProgress, tickAngle);
-                const end = polarToCartesian(DIAL_RADIUS, tickAngle);
-                return <line key={`hr-micro-${i}`} x1={start.x} y1={start.y} x2={end.x} y2={end.y} stroke={INK} strokeWidth="0.75" opacity="0.35" style={NO_POINTER} />;
-            })}
-
-            {/* Hr mode quarter-hour ticks (skipping hour positions) */}
-            {hrModeProgress > 0 && Array.from({ length: 48 }).map((_, j) => {
-                if ((j + 1) % 4 === 0) return null;
-                const tickAngle = (j + 1) * 7.5;
-                const start = polarToCartesian(DIAL_RADIUS - 5 * hrModeProgress, tickAngle);
-                const end = polarToCartesian(DIAL_RADIUS, tickAngle);
-                return <line key={`hr-quarter-${j}`} x1={start.x} y1={start.y} x2={end.x} y2={end.y} stroke={INK} strokeWidth="1" style={NO_POINTER} />;
+                return <circle key={`half-sec-dot-${i}`} cx={dotPos.x} cy={dotPos.y} r={1.125 * secModeProgress} fill={INK} style={NO_POINTER} />;
             })}
         </>
     );
@@ -151,7 +118,7 @@ const ExplosionParticles = memo(function ExplosionParticles({ particles }: { par
 });
 
 /** Rainbow arcs. `elapsed` draws the elapsed part instead (auto-sec countdown). */
-function RainbowArcs({ angle, elapsed }: { angle: number; elapsed: boolean }) {
+export function RainbowArcs({ angle, elapsed }: { angle: number; elapsed: boolean }) {
     if (elapsed ? angle >= 360 : angle <= 0) return null;
     const visible = elapsed ? 360 - angle : angle;
     const rotation = elapsed ? angle - 90 : -90;
@@ -304,7 +271,13 @@ function Hub({ content, interactive, onActivate }: HubProps) {
 
 export interface DialProps {
     angle: number;
+    /** Hour mode shows the hour row instead of the dial */
+    isHourMode: boolean;
+    /** Time shown on the hour row, in hours */
+    hours: number;
+    hourCount: number;
     secModeProgress: number;
+    /** Cross-fade between dial (0) and hour row (1) */
     hrModeProgress: number;
     /** Auto-sec countdown: rainbow covers the elapsed part */
     showElapsed: boolean;
@@ -325,7 +298,7 @@ export interface DialProps {
 }
 
 export const Dial = memo(function Dial(props: DialProps) {
-    const { angle, secModeProgress, hrModeProgress, showElapsed, hideRainbow, hint, hoverHandle, isDragging, locked, particles, hub, hubInteractive, onHubActivate, onQuickSet, svgRef } = props;
+    const { angle, isHourMode, hours, hourCount, secModeProgress, hrModeProgress, showElapsed, hideRainbow, hint, hoverHandle, isDragging, locked, particles, hub, hubInteractive, onHubActivate, onQuickSet, svgRef } = props;
     const showKnob = !hideRainbow && (isDragging || (angle > 0.5 && angle < 359.5));
     return (
         <svg ref={svgRef} width="100%" height="100%" viewBox={`0 0 ${CENTER * 2} ${CENTER * 2}`} aria-hidden="true" className={cn("overflow-visible", locked && "pointer-events-none")}>
@@ -334,13 +307,23 @@ export const Dial = memo(function Dial(props: DialProps) {
                     <feDropShadow dx="0" dy="2" stdDeviation="3" style={{ floodColor: 'var(--dial-shadow)' }} />
                 </filter>
             </defs>
-            <DialMarkings secModeProgress={secModeProgress} hrModeProgress={hrModeProgress} waveHint={hint === 'play'} onQuickSet={onQuickSet} />
+            {hrModeProgress < 1 && (
+                <g opacity={1 - hrModeProgress} className={cn(isHourMode && "pointer-events-none")}>
+                    <DialMarkings secModeProgress={secModeProgress} waveHint={hint === 'play'} onQuickSet={onQuickSet} />
+                    {!hideRainbow && <RainbowArcs angle={angle} elapsed={showElapsed} />}
+                    {hint === 'play' && <GhostHint />}
+                    {showKnob && <Knob angle={angle} active={isDragging} />}
+                    {hoverHandle && !showKnob && hint !== 'play' && <HoverHandle />}
+                    <Hub content={hub} interactive={hubInteractive} onActivate={onHubActivate} />
+                </g>
+            )}
+            {hrModeProgress > 0 && (
+                <g opacity={hrModeProgress} className={cn(!isHourMode && "pointer-events-none")}>
+                    <HourRow hours={hours} count={hourCount} hideRainbow={hideRainbow} isDragging={isDragging}
+                        hub={hub} interactive={hubInteractive} onActivate={onHubActivate} />
+                </g>
+            )}
             <ExplosionParticles particles={particles} />
-            {!hideRainbow && <RainbowArcs angle={angle} elapsed={showElapsed} />}
-            {hint === 'play' && <GhostHint />}
-            {showKnob && <Knob angle={angle} active={isDragging} />}
-            {hoverHandle && !showKnob && hint !== 'play' && <HoverHandle />}
-            <Hub content={hub} interactive={hubInteractive} onActivate={onHubActivate} />
         </svg>
     );
 });

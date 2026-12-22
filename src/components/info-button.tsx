@@ -107,6 +107,7 @@ export function InfoButton({ className }: { className?: string }) {
         <div className="mt-3 grid gap-0.5 border-t pt-3 text-[13px] text-muted-foreground">
           <span>Tap a number to jump straight to it.</span>
           <span>Switch hr / min / sec below the dial.</span>
+          <span>In hr, every rainbow is one hour.</span>
         </div>
       </div>
     </div>

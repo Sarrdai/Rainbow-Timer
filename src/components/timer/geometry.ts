@@ -90,3 +90,50 @@ export const formatSpoken = (ms: number) => {
     if (s || parts.length === 0) parts.push(`${s} ${s === 1 ? 'second' : 'seconds'}`);
     return parts.join(' ');
 };
+
+// --- Hour mode: one circle per hour ----------------------------------------------------
+
+export const HOUR_MS = MAX_TIME_MS.min;
+export const HOUR_SLOTS_MAX = MAX_TIME_MS.hr / HOUR_MS;
+
+/** Number of circles needed to show a duration */
+export const hourSlotsFor = (ms: number) => Math.min(HOUR_SLOTS_MAX, Math.max(1, Math.ceil(ms / HOUR_MS - 1e-6)));
+
+export interface HourCircleLayout { x: number; y: number; r: number }
+
+const CLOCK_HEIGHT = 46;
+
+const computeHourRowLayout = (count: number): { circles: HourCircleLayout[]; clockY: number } => {
+    // A single hour takes the place of the minute dial, so that both cross-fade seamlessly
+    if (count === 1) return { circles: [{ x: CENTER, y: CENTER, r: DIAL_RADIUS }], clockY: SIZE - 16 };
+    const columns = count <= 3 ? count : count === 4 ? 2 : count <= 9 ? 3 : 4;
+    const rows = Math.ceil(count / columns);
+    const cell = Math.min(SIZE / columns, (SIZE - CLOCK_HEIGHT) / rows);
+    const top = (SIZE - rows * cell - CLOCK_HEIGHT) / 2;
+    const circles = Array.from({ length: count }, (_, i) => {
+        const row = Math.floor(i / columns);
+        const inRow = Math.min(columns, count - row * columns);
+        return { x: CENTER + (i % columns - (inRow - 1) / 2) * cell, y: top + (row + 0.5) * cell, r: cell * 0.46 };
+    });
+    return { circles, clockY: top + rows * cell + CLOCK_HEIGHT / 2 + 4 };
+};
+
+const HOUR_ROW_LAYOUTS = Array.from({ length: HOUR_SLOTS_MAX }, (_, i) => computeHourRowLayout(i + 1));
+export const hourRowLayout = (count: number) => HOUR_ROW_LAYOUTS[count - 1];
+
+/** The hour circle (0-based) nearest to a viewport point, and the point's position on it */
+export const locateOnHourRow = (clientX: number, clientY: number, rect: DOMRect, count: number) => {
+    const x = ((clientX - rect.left) / rect.width) * SIZE;
+    const y = ((clientY - rect.top) / rect.height) * SIZE;
+    const at = (index: number) => {
+        const c = hourRowLayout(count).circles[index];
+        return {
+            index,
+            /** Distance from the circle's center, relative to its radius */
+            distance: Math.hypot(x - c.x, y - c.y) / c.r,
+            angle: (Math.atan2(y - c.y, x - c.x) * (180 / Math.PI) + 450) % 360,
+        };
+    };
+    const nearest = Array.from({ length: count }, (_, i) => at(i)).reduce((a, b) => (b.distance < a.distance ? b : a));
+    return { nearest, at };
+};
