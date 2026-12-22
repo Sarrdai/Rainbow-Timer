@@ -15,6 +15,13 @@ const RESPAWN_MS = 600;
 /** Fade-out of the old decoration after a theme switch (party-fade-out) */
 const FADE_MS = 500;
 
+/** Top edge of the control bar on phones, measured from the bottom of the window; balloons stay above it */
+const CONTROLS_PX = 112;
+/** Height of a balloon body relative to its width */
+const BODY_RATIO = 1.18;
+/** Room for the bobbing (and the enlarged touch target) below a balloon */
+const BOB_PX = 14;
+
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const pick = <T,>(list: readonly T[]) => list[Math.floor(Math.random() * list.length)];
 const shuffle = <T,>(list: readonly T[]) => [...list].sort(() => Math.random() - 0.5);
@@ -82,20 +89,29 @@ function respawnBalloon(b: Balloon, shown: Balloon[]): Balloon {
     };
 }
 
-function buildBalloons(W: number, H: number, base: number): Balloon[] {
+function buildBalloons(W: number, H: number, base: number, immersive: boolean): Balloon[] {
     const small = W < 600;
-    const w = small ? 54 : 78;
+    // Phone in landscape: no room to stack balloons
+    const low = !small && H < 500;
+    // Bigger targets for small fingers where no controls are in the way
+    const w = small ? (immersive ? 68 : 54) : (immersive && !low ? 88 : 78);
     // Fractions of the viewport; kept to the sides (desktop) or below the dial (phone)
     const spots = small
-        ? [[-0.04, 0.74], [0.08, 0.8], [0.74, 0.8], [0.86, 0.73]]
+        ? (immersive
+            ? [[0.02, 0.76], [0.24, 0.84], [0.56, 0.85], [0.79, 0.76]]
+            : [[-0.03, 0.66], [0.12, 0.8], [0.73, 0.8], [0.88, 0.66]])
+        : low
+        ? [[0.02, 0.42], [0.13, 0.68], [0.77, 0.68], [0.89, 0.42]]
         : [[0.02, 0.5], [0.09, 0.6], [0.03, 0.7], [0.82, 0.55], [0.9, 0.47], [0.86, 0.66]];
     const popOrder = shuffle(spots.map((_, i) => i));
     // One classic round balloon per party, the other spots get distinct shapes
     const shapes = shuffle([CLASSIC_BALLOON, ...shuffle(SHAPED_BALLOONS).slice(0, spots.length - 1)]);
+    const floor = H - (small && !immersive ? CONTROLS_PX : 0) - BOB_PX;
+    const sizes = spots.map(() => w * rand(0.85, 1.15));
     return spots.map(([fx, fy], i) => ({
         x: fx * W,
-        y: fy * H,
-        w: w * rand(0.85, 1.15),
+        y: Math.min(fy * H, floor - sizes[i] * BODY_RATIO),
+        w: sizes[i],
         color: BALLOON_COLORS[i % BALLOON_COLORS.length],
         shape: shapes[i],
         delay: base + 0.2 + i * 0.09,
@@ -108,9 +124,9 @@ function buildBalloons(W: number, H: number, base: number): Balloon[] {
     }));
 }
 
-function buildScene(sceneId: number, deco: Deco, settled: boolean): Scene {
+function buildScene(sceneId: number, deco: Deco, settled: boolean, immersive: boolean): Scene {
     const base = settled ? SETTLED_OFFSET_S : 0;
-    return { id: sceneId, decos: [deco], balloons: buildBalloons(window.innerWidth, window.innerHeight, base), exitedAt: null };
+    return { id: sceneId, decos: [deco], balloons: buildBalloons(window.innerWidth, window.innerHeight, base, immersive), exitedAt: null };
 }
 
 const vars = (v: Record<string, string | number>) => v as CSSProperties;
@@ -160,12 +176,14 @@ function SceneView({ scene, onPop }: { scene: Scene; onPop: (index: number, x: n
                         <div className="party-balloon-bob" style={vars({ '--sway-delay': `${b.sway}s`, '--bob': `${b.bob}s` })}>
                             <svg viewBox="0 0 100 300">
                                 <path className="party-balloon-string" d={b.shape.string} fill="none" stroke="hsl(var(--muted-foreground))" strokeWidth={1.6} opacity={0.7} />
-                                <g className="party-balloon-body" onPointerDown={(e) => {
+                                <g className="party-balloon-target" onPointerDown={(e) => {
                                     if (exiting || b.popping) return;
                                     const r = e.currentTarget.getBoundingClientRect();
                                     onPop(i, r.left + r.width / 2, r.top + r.height / 2, b.shape.fixedColor ?? b.color);
                                 }}>
-                                    <b.shape.Body color={b.color} />
+                                    {/* Larger than the balloon: easier to hit for children */}
+                                    <ellipse cx={50} cy={58} rx={62} ry={68} fill="transparent" />
+                                    <g className="party-balloon-body"><b.shape.Body color={b.color} /></g>
                                 </g>
                             </svg>
                             {(exiting || b.popping) && b.shards.map((a, s) => (
@@ -189,14 +207,17 @@ function SceneView({ scene, onPop }: { scene: Scene; onPop: (index: number, x: n
 interface PartyDecorationProps {
     active: boolean;
     visible: boolean;
+    /** Fullscreen without controls: the balloons are bigger and use the whole window */
+    immersive: boolean;
     /** Element the garland's pennants keep clear of (the title) */
     avoidRef?: React.RefObject<HTMLElement | null>;
     /** Called with the center of a balloon popped by a click (for sound and confetti) */
     onBalloonPop?: (x: number, y: number, color: string) => void;
 }
 
-export function PartyDecoration({ active, visible, avoidRef, onBalloonPop }: PartyDecorationProps) {
+export function PartyDecoration({ active, visible, immersive, avoidRef, onBalloonPop }: PartyDecorationProps) {
     const [scenes, setScenes] = useState<Scene[]>([]);
+    const immersiveRef = useRef(immersive);
     const nextId = useRef(1);
     const respawnTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
 
@@ -224,7 +245,7 @@ export function PartyDecoration({ active, visible, avoidRef, onBalloonPop }: Par
     useEffect(() => {
         if (active) {
             const deco = buildDeco(nextId.current++, readTheme(), false, avoidRef?.current?.getBoundingClientRect() ?? null);
-            const scene = buildScene(nextId.current++, deco, false);
+            const scene = buildScene(nextId.current++, deco, false, immersiveRef.current);
             // The new scene is a large SVG tree: render it in slices, so the title and the confetti keep moving
             startTransition(() => setScenes((s) => [...s, scene]));
         } else {
@@ -264,8 +285,11 @@ export function PartyDecoration({ active, visible, avoidRef, onBalloonPop }: Par
         return () => clearTimeout(t);
     }, [scenes]);
 
-    // Geometry is in pixels; rebuild the active scene in its settled state after a resize, with the same variants
+    // Geometry is in pixels; rebuild the active scene in its settled state after a resize or a fullscreen change
+    // (which does not resize the window everywhere), with the same variants
     useEffect(() => {
+        const modeChanged = immersiveRef.current !== immersive;
+        immersiveRef.current = immersive;
         if (!active) return;
         let timer: ReturnType<typeof setTimeout>;
         const onResize = () => {
@@ -276,16 +300,17 @@ export function PartyDecoration({ active, visible, avoidRef, onBalloonPop }: Par
                 setScenes((s) => s.map((sc) => {
                     if (sc.exitedAt !== null) return sc;
                     const current = sc.decos[sc.decos.length - 1];
-                    return buildScene(sceneId, buildDeco(decoId, current.theme, true, avoid, current), true);
+                    return buildScene(sceneId, buildDeco(decoId, current.theme, true, avoid, current), true, immersive);
                 }));
             }, 200);
         };
+        if (modeChanged) onResize();
         window.addEventListener('resize', onResize);
         return () => {
             clearTimeout(timer);
             window.removeEventListener('resize', onResize);
         };
-    }, [active, avoidRef]);
+    }, [active, avoidRef, immersive]);
 
     if (!scenes.length) return null;
     return (
