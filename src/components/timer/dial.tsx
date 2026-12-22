@@ -188,7 +188,7 @@ const GhostHint = memo(function GhostHint() {
                         strokeWidth={BAND_WIDTH + 0.5} strokeDasharray="0 100" />
                 ))}
             </g>
-            <g className="dial-hint-invite">
+            <g className="dial-hint-invite" data-dial-handle="true">
                 <circle cx={top.x} cy={top.y} r={KNOB_RADIUS} fill="none" className="dial-hint-ripple" style={{ stroke: 'var(--knob-stroke)' }} strokeWidth="2" />
                 <HandleHitArea x={top.x} y={top.y} />
                 <g className="dial-hint-breathe">
@@ -218,7 +218,7 @@ function HandleHitArea({ x, y }: { x: number; y: number }) {
 function HoverHandle() {
     const { x, y } = polarToCartesian(DIAL_RADIUS, 0);
     return (
-        <g className="dial-hover-handle">
+        <g className="dial-hover-handle" data-dial-handle="true">
             <HandleHitArea x={x} y={y} />
             <circle cx={x} cy={y + 1.5} r={KNOB_RADIUS + 1} style={{ fill: 'var(--dial-shadow)' }} />
             <circle cx={x} cy={y} r={KNOB_RADIUS} style={{ fill: 'var(--knob-fill)', stroke: 'var(--knob-stroke)' }} strokeWidth="2.5" />
@@ -231,7 +231,7 @@ function Knob({ angle, active }: { angle: number; active: boolean }) {
     const r = active ? KNOB_ACTIVE_RADIUS : KNOB_RADIUS;
     // Shadow is a plain offset circle: a filter here would be re-rasterized every frame
     return (
-        <g>
+        <g data-dial-handle="true">
             <HandleHitArea x={x} y={y} />
             {active && <circle cx={x} cy={y} r={15} style={{ fill: 'var(--knob-stroke)' }} opacity={0.14} />}
             <circle cx={x} cy={y + 1.5} r={r + 1} style={{ fill: 'var(--dial-shadow)' }} />
@@ -279,15 +279,15 @@ function Hub({ content, interactive, onActivate }: HubProps) {
             )}
             {content.kind === 'clock' && (
                 <>
-                    <text x={CENTER} y={CENTER - 4} textAnchor="middle" dominantBaseline="middle" fontSize={content.value.length > 5 ? 15 : 18} fontWeight="bold" style={{ fill: 'var(--hub-text)', fontVariantNumeric: 'tabular-nums' }}>{content.value}</text>
-                    <g style={{ fill: 'var(--hub-subtle)' }}>
+                    <text x={CENTER} y={interactive ? CENTER - 4 : CENTER + 1} textAnchor="middle" dominantBaseline="middle" fontSize={content.value.length > 5 ? 15 : 18} fontWeight="bold" style={{ fill: 'var(--hub-text)', fontVariantNumeric: 'tabular-nums' }}>{content.value}</text>
+                    {interactive && <g style={{ fill: 'var(--hub-subtle)' }}>
                         {content.paused
                             ? <path d={`M${CENTER - 3} ${CENTER + 8} L${CENTER + 5} ${CENTER + 12.5} L${CENTER - 3} ${CENTER + 17} Z`} />
                             : <>
                                 <rect x={CENTER - 5} y={CENTER + 8} width="3" height="9" rx="1" />
                                 <rect x={CENTER + 2} y={CENTER + 8} width="3" height="9" rx="1" />
                             </>}
-                    </g>
+                    </g>}
                 </>
             )}
             {content.kind === 'hint' && (
@@ -314,6 +314,8 @@ export interface DialProps {
     /** Show the handle at 12 o'clock on hover (idle dial) */
     hoverHandle: boolean;
     isDragging: boolean;
+    /** Display only: numbers and hub don't react to the pointer */
+    locked: boolean;
     particles: Particle[];
     hub: HubContent;
     hubInteractive: boolean;
@@ -323,10 +325,10 @@ export interface DialProps {
 }
 
 export const Dial = memo(function Dial(props: DialProps) {
-    const { angle, secModeProgress, hrModeProgress, showElapsed, hideRainbow, hint, hoverHandle, isDragging, particles, hub, hubInteractive, onHubActivate, onQuickSet, svgRef } = props;
+    const { angle, secModeProgress, hrModeProgress, showElapsed, hideRainbow, hint, hoverHandle, isDragging, locked, particles, hub, hubInteractive, onHubActivate, onQuickSet, svgRef } = props;
     const showKnob = !hideRainbow && (isDragging || (angle > 0.5 && angle < 359.5));
     return (
-        <svg ref={svgRef} width="100%" height="100%" viewBox={`0 0 ${CENTER * 2} ${CENTER * 2}`} aria-hidden="true" className="overflow-visible">
+        <svg ref={svgRef} width="100%" height="100%" viewBox={`0 0 ${CENTER * 2} ${CENTER * 2}`} aria-hidden="true" className={cn("overflow-visible", locked && "pointer-events-none")}>
             <defs>
                 <filter id="hub-shadow" x="-50%" y="-50%" width="200%" height="200%">
                     <feDropShadow dx="0" dy="2" stdDeviation="3" style={{ floodColor: 'var(--dial-shadow)' }} />

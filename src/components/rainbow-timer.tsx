@@ -10,7 +10,7 @@ import { TimeUnitSwitch } from './time-unit-switch';
 import { Dial, type DialHint, type HubContent, type Particle } from './timer/dial';
 import {
     type TimeUnit, LABEL_RADIUS, MAX_TIME_MS, SNAP_UNIT_MS,
-    angleToMs, msToAngle, snapAngle, polarToCartesian,
+    angleToMs, msToAngle, snapAngle, isOnDialFace, polarToCartesian,
     formatClock, formatSetValue, formatSpoken,
 } from './timer/geometry';
 import { useAnimatedProgress } from './timer/use-animated-progress';
@@ -50,6 +50,9 @@ interface StoredTimer {
     unit?: TimeUnit;
 }
 
+const formatTimeOfDay = (timestamp: number) =>
+    new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
 /** Position of a mouse click or touch */
 const tapPoint = (e: MouseEvent | TouchEvent) => {
     const p = 'touches' in e ? (e.touches[0] ?? e.changedTouches[0]) : e;
@@ -75,7 +78,7 @@ const pillClass = "flex items-center gap-1.5 rounded-full p-1.5 shadow-[0_4px_14
 interface RainbowTimerProps {
     /** Large dial */
     isFullscreen: boolean;
-    /** Real fullscreen: all controls are hidden */
+    /** Real fullscreen: all controls are hidden and the time is locked */
     isImmersive: boolean;
     onEnterFullscreen: () => void;
     isPartyMode: boolean;
@@ -146,6 +149,8 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
     const [isTransitioningToAutoSec, setIsTransitioningToAutoSec] = useState(false);
     const [isTransitioningToAutoMin, setIsTransitioningToAutoMin] = useState(false);
 
+    const isLockedRef = useRef(isImmersive);
+    isLockedRef.current = isImmersive;
     const isPartyModeRef = useRef(isPartyMode);
     isPartyModeRef.current = isPartyMode;
     const timeUnitRef = useRef(timeUnit);
@@ -501,6 +506,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         stopCelebrationAndReset(e);
         return;
       }
+      if (isLockedRef.current) return;
 
       wasAutoSwitchedToMinRef.current = false;
       cancelAllTimersAndAnimations();
@@ -542,6 +548,13 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
           e.stopPropagation();
           return;
         }
+
+        if (isLockedRef.current) return;
+
+        // Only the dial face and the handle (which overlaps its edge) start a drag. An ongoing drag may leave the face.
+        const point = tapPoint(e.nativeEvent as MouseEvent | TouchEvent);
+        const onHandle = !!(e.target as Element).closest('[data-dial-handle]');
+        if (!onHandle && !(point && isOnDialFace(point.x, point.y, e.currentTarget.getBoundingClientRect()))) return;
 
         const wasRunning = !!timeDataRef.current;
         pauseTimer();
@@ -631,6 +644,9 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
     }, [animateAngle, startTimerFromAngle]);
 
     const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+        // Locked: keys can still end a celebration, but not change the time
+        if (isLockedRef.current && !isCelebrationInProgress()) return;
+
         const unit = timeUnitRef.current;
         const stepAngle = msToAngle(SNAP_UNIT_MS[unit], unit);
         let target: number;
@@ -912,7 +928,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
 
     // Nothing set, running, paused or celebrating
     const isHintIdle = !isRunning && !isPaused && !isDragging && !isKeyboardSetting && angle === 0
-        && !hideRainbow && !isAlarmPlaying && !isRaining;
+        && !hideRainbow && !isAlarmPlaying && !isRaining && !isImmersive;
     const hint: DialHint = isHintIdle && hintPhase !== 'done' ? hintPhase : 'none';
 
     useEffect(() => {
@@ -943,16 +959,20 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
 
     const endTimeLabel = useMemo(() => {
         if (!timeData) return '';
-        return new Date(timeData.startTime + timeData.duration).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        return formatTimeOfDay(timeData.startTime + timeData.duration);
     }, [timeData]);
 
+    // While setting, preview when the timer would end if started now
+    const setEndLabel = isSetting && setMs > 0 ? `ends at ${formatTimeOfDay(Date.now() + setMs)}` : '';
+    const withSetEnd = (action: string) => (setEndLabel ? `${setEndLabel} – ${action}` : action);
+
     const caption = hideRainbow ? ''
-        : isDragging ? 'release to start'
-        : isKeyboardSetting ? 'press Enter to start'
-        : isPaused ? 'paused – tap the center to resume'
+        : isDragging ? withSetEnd('release to start')
+        : isKeyboardSetting ? withSetEnd('press Enter to start')
+        : isPaused ? (isImmersive ? 'paused – exit fullscreen to resume' : 'paused – tap the center to resume')
         : isRunning ? `ends at ${endTimeLabel}`
         : isHintIdle ? IDLE_CAPTION
-        : '';
+        : setEndLabel;
 
     const ariaMax = timeUnit === 'hr' ? 12 : 60;
     const ariaUnit = timeUnit === 'hr' ? 'hours' : timeUnit === 'min' ? 'minutes' : 'seconds';
@@ -1000,6 +1020,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
                     role="slider"
                     tabIndex={0}
                     aria-label={`Timer (${ariaUnit})`}
+                    aria-readonly={isImmersive}
                     aria-valuemin={0}
                     aria-valuemax={ariaMax}
                     aria-valuenow={Math.round((angle / 360) * ariaMax * 10) / 10}
@@ -1025,9 +1046,10 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
                             hint={hint}
                             hoverHandle={isHintIdle}
                             isDragging={isDragging}
+                            locked={isImmersive}
                             particles={explosionParticles}
                             hub={hub}
-                            hubInteractive={isRunning || isPaused}
+                            hubInteractive={(isRunning || isPaused) && !isImmersive}
                             onHubActivate={togglePause}
                             onQuickSet={handleQuickSet}
                             svgRef={svgRef}

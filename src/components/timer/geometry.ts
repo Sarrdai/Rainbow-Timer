@@ -33,6 +33,12 @@ export const SNAP_UNIT_MS: Record<TimeUnit, number> = {
     sec: 1000,
 };
 
+/** Whether a viewport point lies on the dial face (`rect`: the square the dial's SVG fills) */
+export const isOnDialFace = (clientX: number, clientY: number, rect: DOMRect) => {
+    const distance = Math.hypot(clientX - rect.left - rect.width / 2, clientY - rect.top - rect.height / 2);
+    return distance <= (DIAL_RADIUS / SIZE) * rect.width;
+};
+
 export const polarToCartesian = (radius: number, angleInDegrees: number) => {
     const angleInRadians = ((angleInDegrees - 90) * Math.PI) / 180.0;
     return {
