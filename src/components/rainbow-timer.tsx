@@ -551,16 +551,16 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         setAngle(0);
     }, [cancelAllTimersAndAnimations, stopCelebrationAndReset]);
 
-    /** Leaves the paused state: from now on the dial shows a new time that waits for play */
+    /**
+     * Leaves the paused state: from now on the dial shows a new time that waits for play.
+     * An auto-sec countdown becomes a plain seconds timer, so that the time doesn't jump to minutes.
+     */
     const beginSetting = useCallback(() => {
         setIsPaused(false);
         writeStorage(null);
-
         if (wasAutoSwitchedRef.current) {
-            // Back to the minute dial, even if the timer was set in hours: the dial under the finger stays
             wasAutoSwitchedRef.current = false;
-            setTimeUnit('min');
-            setIsDetailView(false);
+            wasAutoSwitchedToMinRef.current = false;
         }
     }, []);
 
@@ -712,6 +712,12 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
             setHourSlots(null);
         } else if (!tap.onHandle && Date.now() - tap.time < 200) {
             // Tap on the dial face resets; a tap on the handle or a resting finger changes nothing
+            if (wasAutoSwitchedRef.current) {
+                // Start over on the minute dial, which the countdown came from
+                wasAutoSwitchedRef.current = false;
+                setTimeUnit('min');
+                setIsDetailView(false);
+            }
             beginSetting();
             animateAngle(0);
         }
@@ -748,9 +754,10 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         if (timeDataRef.current) return;
 
         cancelAllTimersAndAnimations();
+        beginSetting();
         setAngle(snapAngle(Math.min(360, Math.max(0, target)), unit));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [togglePause, stopCelebrationAndReset, cancelAllTimersAndAnimations]);
+    }, [togglePause, beginSetting, stopCelebrationAndReset, cancelAllTimersAndAnimations]);
 
     const handleMuteToggle = async (e: React.MouseEvent) => {
       e.stopPropagation();
