@@ -1,11 +1,12 @@
 import type {Metadata, Viewport} from 'next';
-import { Fredoka, Inter } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 import { THEME_COLORS, themeInitScript } from '@/lib/theme';
 
-// Self-hosted at build time: no runtime request to Google, works offline in the native app
-const inter = Inter({ subsets: ['latin'], weight: ['400', '700'], variable: '--font-inter', display: 'swap' });
-const fredoka = Fredoka({ subsets: ['latin'], weight: ['700'], variable: '--font-fredoka', display: 'swap' });
+// Font files are part of the repository, so that the build doesn't depend on Google Fonts.
+// Both are licensed under the SIL OFL 1.1, which must ship with them: see public/licenses.
+const inter = localFont({ src: './fonts/inter-latin-variable.woff2', weight: '100 900', variable: '--font-inter', display: 'swap' });
+const fredoka = localFont({ src: './fonts/fredoka-latin-700.woff2', weight: '700', variable: '--font-fredoka', display: 'swap' });
 
 export const metadata: Metadata = {
   title: 'Rainbow Timer',

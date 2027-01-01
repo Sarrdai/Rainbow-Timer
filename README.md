@@ -72,6 +72,10 @@ npm run android:dev
 - **Notifications**: Capacitor Local Notifications
 - **Storage**: LocalStorage for timer state persistence
 
+## 🔤 Fonts
+
+[Inter](https://github.com/rsms/inter) and [Fredoka](https://github.com/hafontia/Fredoka-One) are bundled under the SIL Open Font License 1.1. The license texts are in [public/licenses](./public/licenses/) and ship with the app.
+
 ## 📖 Documentation
 
 - [INSTALL.md](./INSTALL.md) - Comprehensive installation guide for iOS and Android
