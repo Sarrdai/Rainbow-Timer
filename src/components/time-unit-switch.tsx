@@ -11,20 +11,23 @@ interface TimeUnitSwitchProps {
   /** Unit the user selected (the white indicator stays here during auto modes) */
   sliderMode: Unit;
   onUnitChange: (unit: Unit) => void;
+  /** Running timer: the unit can't be changed */
+  disabled: boolean;
   className?: string;
 }
 
 const UNITS: Unit[] = ["hr", "min", "sec"];
 const SEGMENT_PX = 48;
 
-export const TimeUnitSwitch = memo(function TimeUnitSwitch({ mode, sliderMode, onUnitChange, className }: TimeUnitSwitchProps) {
+export const TimeUnitSwitch = memo(function TimeUnitSwitch({ mode, sliderMode, onUnitChange, disabled, className }: TimeUnitSwitchProps) {
   const autoUnit: Unit | null = mode === "auto-min" ? "min" : mode === "auto-sec" ? "sec" : null;
 
   return (
     <div
       role="radiogroup"
       aria-label="Time unit"
-      className={cn("relative flex rounded-full p-[3px] text-sm font-bold", className)}
+      aria-disabled={disabled}
+      className={cn("relative flex rounded-full p-[3px] text-sm font-bold transition-opacity duration-200", disabled && "opacity-40", className)}
       style={{ background: "var(--segment-bg)" }}
     >
       {/* Selected indicator: compositor-only slide */}
@@ -50,6 +53,7 @@ export const TimeUnitSwitch = memo(function TimeUnitSwitch({ mode, sliderMode, o
             role="radio"
             aria-checked={unit === sliderMode}
             aria-label={unit === "hr" ? "Hours" : unit === "min" ? "Minutes" : "Seconds"}
+            disabled={disabled}
             onClick={() => onUnitChange(unit)}
             className="relative z-10 flex h-[38px] select-none items-center justify-center rounded-full transition-colors duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             style={{ width: SEGMENT_PX, color: highlighted ? "var(--segment-active-text)" : "var(--segment-text)" }}

@@ -19,7 +19,9 @@ export interface Particle {
 export type HubContent =
     | { kind: 'empty' }
     | { kind: 'set'; value: string; unit: string }
-    | { kind: 'clock'; value: string; paused: boolean }
+    | { kind: 'clock'; value: string }
+    /** Time set or paused: the hub is the play button */
+    | { kind: 'play' }
     | { kind: 'hint' };
 
 /** First-run hint: a ghost handle sweeps clockwise while the numbers pulse, once. */
@@ -155,7 +157,7 @@ const GhostHint = memo(function GhostHint() {
                         strokeWidth={BAND_WIDTH + 0.5} strokeDasharray="0 100" />
                 ))}
             </g>
-            <g className="dial-hint-invite" data-dial-handle="true">
+            <g data-dial-handle="true">
                 <circle cx={top.x} cy={top.y} r={KNOB_RADIUS} fill="none" className="dial-hint-ripple" style={{ stroke: 'var(--knob-stroke)' }} strokeWidth="2" />
                 <HandleHitArea x={top.x} y={top.y} />
                 <g className="dial-hint-breathe">
@@ -179,18 +181,6 @@ const GhostHint = memo(function GhostHint() {
  */
 function HandleHitArea({ x, y }: { x: number; y: number }) {
     return <circle cx={x} cy={y} r={KNOB_ACTIVE_RADIUS} fill="transparent" style={{ pointerEvents: 'all' }} />;
-}
-
-/** Handle shown at 12 o'clock while an idle dial is hovered (CSS, hover-capable pointers only). */
-function HoverHandle() {
-    const { x, y } = polarToCartesian(DIAL_RADIUS, 0);
-    return (
-        <g className="dial-hover-handle" data-dial-handle="true">
-            <HandleHitArea x={x} y={y} />
-            <circle cx={x} cy={y + 1.5} r={KNOB_RADIUS + 1} style={{ fill: 'var(--dial-shadow)' }} />
-            <circle cx={x} cy={y} r={KNOB_RADIUS} style={{ fill: 'var(--knob-fill)', stroke: 'var(--knob-stroke)' }} strokeWidth="2.5" />
-        </g>
-    );
 }
 
 function Knob({ angle, active }: { angle: number; active: boolean }) {
@@ -229,6 +219,15 @@ const HINT_ARROW = (() => {
 const HINT_ARROW_ARC = HINT_ARROW.arc;
 const HINT_ARROW_HEAD = HINT_ARROW.head;
 
+/** Play symbol; its centroid (not its box) is at x/y, so that it looks centered in a circle */
+export function PlayIcon({ x, y, size }: { x: number; y: number; size: number }) {
+    const left = x - size * 0.33;
+    return (
+        <path d={`M${left} ${y - size / 2} L${x + size * 0.53} ${y} L${left} ${y + size / 2} Z`}
+            style={{ fill: 'var(--hub)', stroke: 'var(--hub)' }} strokeWidth={size * 0.14} strokeLinejoin="round" />
+    );
+}
+
 // Pointer target only; keyboard users toggle pause via Enter/Space on the dial slider
 function Hub({ content, interactive, onActivate }: HubProps) {
     return (
@@ -237,7 +236,7 @@ function Hub({ content, interactive, onActivate }: HubProps) {
                 ? { 'data-dial-container-child': true, onClick: onActivate, style: { cursor: 'pointer' } }
                 : { style: NO_POINTER })}
         >
-            <circle cx={CENTER} cy={CENTER} r={HUB_RADIUS} filter="url(#hub-shadow)" style={{ fill: 'var(--hub)' }} />
+            <circle cx={CENTER} cy={CENTER} r={HUB_RADIUS} filter="url(#hub-shadow)" style={{ fill: content.kind === 'play' ? 'var(--hub-text)' : 'var(--hub)' }} />
             {content.kind === 'set' && (
                 <>
                     <text x={CENTER} y={CENTER - 5} textAnchor="middle" dominantBaseline="middle" fontSize={content.value.length > 3 ? 18 : 22} fontWeight="bold" style={{ fill: 'var(--hub-text)' }}>{content.value}</text>
@@ -245,18 +244,9 @@ function Hub({ content, interactive, onActivate }: HubProps) {
                 </>
             )}
             {content.kind === 'clock' && (
-                <>
-                    <text x={CENTER} y={interactive ? CENTER - 4 : CENTER + 1} textAnchor="middle" dominantBaseline="middle" fontSize={content.value.length > 5 ? 15 : 18} fontWeight="bold" style={{ fill: 'var(--hub-text)', fontVariantNumeric: 'tabular-nums' }}>{content.value}</text>
-                    {interactive && <g style={{ fill: 'var(--hub-subtle)' }}>
-                        {content.paused
-                            ? <path d={`M${CENTER - 3} ${CENTER + 8} L${CENTER + 5} ${CENTER + 12.5} L${CENTER - 3} ${CENTER + 17} Z`} />
-                            : <>
-                                <rect x={CENTER - 5} y={CENTER + 8} width="3" height="9" rx="1" />
-                                <rect x={CENTER + 2} y={CENTER + 8} width="3" height="9" rx="1" />
-                            </>}
-                    </g>}
-                </>
+                <text x={CENTER} y={CENTER + 1} textAnchor="middle" dominantBaseline="middle" fontSize={content.value.length > 5 ? 17 : 22} fontWeight="bold" style={{ fill: 'var(--hub-text)', fontVariantNumeric: 'tabular-nums' }}>{content.value}</text>
             )}
+            {content.kind === 'play' && <PlayIcon x={CENTER} y={CENTER} size={36} />}
             {content.kind === 'hint' && (
                 <g className="dial-hint-hub" style={{ fill: 'var(--hub-subtle)' }}>
                     {/* Clockwise arrow */}
@@ -284,8 +274,8 @@ export interface DialProps {
     hideRainbow: boolean;
     /** First-run hint animation (only passed while the dial is idle) */
     hint: DialHint;
-    /** Show the handle at 12 o'clock on hover (idle dial) */
-    hoverHandle: boolean;
+    /** The time can be changed: show the handle, at 12 o'clock while no time is set */
+    showHandle: boolean;
     isDragging: boolean;
     /** Display only: numbers and hub don't react to the pointer */
     locked: boolean;
@@ -298,8 +288,7 @@ export interface DialProps {
 }
 
 export const Dial = memo(function Dial(props: DialProps) {
-    const { angle, isHourMode, hours, hourCount, secModeProgress, hrModeProgress, showElapsed, hideRainbow, hint, hoverHandle, isDragging, locked, particles, hub, hubInteractive, onHubActivate, onQuickSet, svgRef } = props;
-    const showKnob = !hideRainbow && (isDragging || (angle > 0.5 && angle < 359.5));
+    const { angle, isHourMode, hours, hourCount, secModeProgress, hrModeProgress, showElapsed, hideRainbow, hint, showHandle, isDragging, locked, particles, hub, hubInteractive, onHubActivate, onQuickSet, svgRef } = props;
     return (
         <svg ref={svgRef} width="100%" height="100%" viewBox={`0 0 ${CENTER * 2} ${CENTER * 2}`} aria-hidden="true" className={cn("overflow-visible", locked && "pointer-events-none")}>
             <defs>
@@ -312,14 +301,13 @@ export const Dial = memo(function Dial(props: DialProps) {
                     <DialMarkings secModeProgress={secModeProgress} waveHint={hint === 'play'} onQuickSet={onQuickSet} />
                     {!hideRainbow && <RainbowArcs angle={angle} elapsed={showElapsed} />}
                     {hint === 'play' && <GhostHint />}
-                    {showKnob && <Knob angle={angle} active={isDragging} />}
-                    {hoverHandle && !showKnob && hint !== 'play' && <HoverHandle />}
+                    {showHandle && hint !== 'play' && <Knob angle={angle} active={isDragging} />}
                     <Hub content={hub} interactive={hubInteractive} onActivate={onHubActivate} />
                 </g>
             )}
             {hrModeProgress > 0 && (
                 <g opacity={hrModeProgress} className={cn(!isHourMode && "pointer-events-none")}>
-                    <HourRow hours={hours} count={hourCount} hideRainbow={hideRainbow} isDragging={isDragging}
+                    <HourRow hours={hours} count={hourCount} hideRainbow={hideRainbow} showHandle={showHandle} isDragging={isDragging}
                         hub={hub} interactive={hubInteractive} onActivate={onHubActivate} />
                 </g>
             )}

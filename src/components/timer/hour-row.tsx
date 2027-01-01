@@ -5,7 +5,7 @@ import {
     CENTER, DIAL_RADIUS, HUB_RADIUS, HOUR_SLOTS_MAX, KNOB_RADIUS, KNOB_ACTIVE_RADIUS, TICK_END_RADIUS,
     hourRowLayout, labelColor, polarToCartesian,
 } from './geometry';
-import { RainbowArcs, type HubContent } from './dial';
+import { PlayIcon, RainbowArcs, type HubContent } from './dial';
 
 const MOVE_CLASS = 'transition-[transform,opacity] duration-400 ease-in-out motion-reduce:transition-none';
 
@@ -47,6 +47,8 @@ interface HourRowProps {
     /** Number of circles */
     count: number;
     hideRainbow: boolean;
+    /** The time can be changed */
+    showHandle: boolean;
     isDragging: boolean;
     hub: HubContent;
     interactive: boolean;
@@ -54,7 +56,7 @@ interface HourRowProps {
 }
 
 /** Hour mode: one circle per hour, so a full rainbow always means one hour. The last circle empties first. */
-export function HourRow({ hours, count, hideRainbow, isDragging, hub, interactive, onActivate }: HourRowProps) {
+export function HourRow({ hours, count, hideRainbow, showHandle, isDragging, hub, interactive, onActivate }: HourRowProps) {
     const layout = hourRowLayout(count);
     const active = Math.min(count, Math.max(1, Math.ceil(hours - 1e-6))) - 1;
     const activeCircle = layout.circles[active];
@@ -67,24 +69,23 @@ export function HourRow({ hours, count, hideRainbow, isDragging, hub, interactiv
             {Array.from({ length: HOUR_SLOTS_MAX }, (_, i) => (
                 <HourCircle key={i} index={i} count={count} angle={hideRainbow ? 0 : Math.min(1, Math.max(0, hours - i)) * 360} />
             ))}
-            {!hideRainbow && hours > 0 && (
+            {showHandle && (
                 <g key={active} data-dial-handle="true" className={MOVE_CLASS} style={placeCircle(activeCircle)}>
                     <circle cx={knob.x} cy={knob.y} r={KNOB_ACTIVE_RADIUS * knobScale} fill="transparent" />
                     <circle cx={knob.x} cy={knob.y} r={(isDragging ? KNOB_ACTIVE_RADIUS : KNOB_RADIUS) * knobScale}
                         style={{ fill: 'var(--knob-fill)', stroke: 'var(--knob-stroke)' }} strokeWidth={2.5 * knobScale} />
                 </g>
             )}
-            {(hub.kind === 'clock' || hub.kind === 'set') && (
+            {(hub.kind === 'clock' || hub.kind === 'set' || hub.kind === 'play') && (
                 <g className={MOVE_CLASS}
                     {...(interactive ? { 'data-dial-container-child': true, onClick: onActivate } : {})}
                     style={{ transform: `translate(${CENTER}px, ${layout.clockY}px)`, cursor: interactive ? 'pointer' : undefined, pointerEvents: interactive ? undefined : 'none' }}>
-                    <rect x="-62" y="-18" width="124" height="36" rx="18" style={{ fill: 'var(--hub)' }} />
-                    <text x={interactive ? -9 : 0} y="1.5" textAnchor="middle" dominantBaseline="middle" fontSize="21" fontWeight="bold"
-                        style={{ fill: 'var(--hub-text)', fontVariantNumeric: 'tabular-nums' }}>
-                        {hub.value}{hub.kind === 'set' && ` ${hub.unit}`}
-                    </text>
-                    {interactive && hub.kind === 'clock' && (
-                        <path style={{ fill: 'var(--hub-subtle)' }} d={hub.paused ? 'M39 -7 L51 0 L39 7 Z' : 'M39 -6 h4 v12 h-4 Z M46 -6 h4 v12 h-4 Z'} />
+                    <rect x="-62" y="-18" width="124" height="36" rx="18" style={{ fill: hub.kind === 'play' ? 'var(--hub-text)' : 'var(--hub)' }} />
+                    {hub.kind === 'play' ? <PlayIcon x={0} y={0} size={20} /> : (
+                        <text y="1.5" textAnchor="middle" dominantBaseline="middle" fontSize="21" fontWeight="bold"
+                            style={{ fill: 'var(--hub-text)', fontVariantNumeric: 'tabular-nums' }}>
+                            {hub.value}{hub.kind === 'set' && ` ${hub.unit}`}
+                        </text>
                     )}
                 </g>
             )}
