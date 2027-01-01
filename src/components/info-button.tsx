@@ -8,8 +8,8 @@ const INFO_SEEN_KEY = 'rainbowTimerInfoSeen';
 
 const STEPS = [
   ['Drag', 'the handle clockwise around the dial.'],
-  ['Let go', 'and the timer starts.'],
-  ['Tap the center', 'to pause or resume.'],
+  ['Press play', 'in the center to start.'],
+  ['Tap the center', 'to pause. While paused, you can change the time.'],
 ] as const;
 
 /** Info button with a small how-to popover. A dot marks it until it was opened once. */

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, useReducer } from 'react';
 import { Maximize, Volume2, VolumeX } from 'lucide-react';
 import { confetti } from './confetti';
 import { RAINBOW_COLORS } from '@/lib/palette';
@@ -38,7 +38,6 @@ const MUTED_STORAGE_KEY = 'rainbowTimerMuted';
 // Countdown angle is quantized to 1/50° (sub-pixel even in fullscreen): frames without a
 // visible change don't re-render.
 const ANGLE_QUANTUM = 50;
-const KEYBOARD_START_DELAY_MS = 1000;
 // First-run hint: ghost handle sweep and number wave play once, together. Skipped once the dial was used.
 const HINT_SEEN_KEY = 'rainbowTimerHintSeen';
 const HINT_PLAY_MS = 4300;
@@ -100,7 +99,6 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
     const [isDragging, setIsDragging] = useState(false);
     const isDraggingRef = useRef(isDragging);
     isDraggingRef.current = isDragging;
-    const [isKeyboardSetting, setIsKeyboardSetting] = useState(false);
     const [timeData, setTimeData] = useState<{ startTime: number; duration: number } | null>(null);
     const timeDataRef = useRef(timeData);
     timeDataRef.current = timeData;
@@ -117,11 +115,12 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
     const lastDragAngle = useRef<number | null>(null);
     // Hour mode: circle being dragged, and the unclamped angle on it
     const hourDragRef = useRef<{ index: number; angle: number } | null>(null);
-    /** `remaining`: remaining ms of a running timer, else null */
-    const interactionStartRef = useRef<{ time: number, x: number, y: number, remaining: number | null } | null>(null);
+    /** Pressed, but not moved yet; null once the press became a drag */
+    const interactionStartRef = useRef<{ time: number, x: number, y: number, onHandle: boolean } | null>(null);
     const quickSetAnimationId = useRef<number | null>(null);
+    /** Angle a running set animation ends at */
+    const settingTargetRef = useRef<number | null>(null);
     const snapTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-    const keyboardStartTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const interruptTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const burstIdRef = useRef(0);
 
@@ -259,10 +258,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
             clearTimeout(snapTimeoutRef.current);
             snapTimeoutRef.current = null;
         }
-        if (keyboardStartTimeoutRef.current) {
-            clearTimeout(keyboardStartTimeoutRef.current);
-            keyboardStartTimeoutRef.current = null;
-        }
+        settingTargetRef.current = null;
         if (quickSetAnimationId.current) {
             cancelAnimationFrame(quickSetAnimationId.current);
             quickSetAnimationId.current = null;
@@ -286,7 +282,6 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         pauseTimer();
         cancelSettingAnimations();
         setIsPaused(false);
-        setIsKeyboardSetting(false);
         setHourSlots(null);
         writeStorage(null);
     }, [pauseTimer, cancelSettingAnimations]);
@@ -322,10 +317,6 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         }
     }, [cancelAllTimersAndAnimations, stopCelebrationAndReset]);
 
-    const startTimerFromAngle = useCallback((angleToSet: number) => {
-        return startTimer(angleToMs(angleToSet, timeUnitRef.current));
-    }, [startTimer]);
-
     const pauseExplicit = useCallback(() => {
         const td = timeDataRef.current;
         if (!td) return;
@@ -345,12 +336,20 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         }
         if (isPausedRef.current) startTimer(pausedRemainingRef.current, hourCountRef.current);
         else if (timeDataRef.current) pauseExplicit();
-        else if (angleRef.current > 0) startTimerFromAngle(angleRef.current);
+        else {
+            // Play may be pressed while the dial still animates to the chosen time
+            const unit = timeUnitRef.current;
+            const duration = angleToMs(snapAngle(settingTargetRef.current ?? angleRef.current, unit), unit);
+            if (duration > 0) startTimer(duration);
+        }
+        // Fire-and-forget: audio init must not block the start
+        void sounds.warmUp();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [startTimer, pauseExplicit, startTimerFromAngle, stopCelebrationAndReset]);
+    }, [startTimer, pauseExplicit, stopCelebrationAndReset]);
 
-    const animateAngle = useCallback((targetAngle: number, startTimerOnComplete = true) => {
+    const animateAngle = useCallback((targetAngle: number) => {
         cancelSettingAnimations();
+        settingTargetRef.current = targetAngle;
         const DURATION = 400;
         let animationStartTime: number | null = null;
         const startAngle = angleRef.current;
@@ -366,12 +365,12 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
             } else {
                 setAngle(targetAngle);
                 quickSetAnimationId.current = null;
-                if (startTimerOnComplete) startTimerFromAngle(targetAngle);
+                settingTargetRef.current = null;
             }
         };
 
         quickSetAnimationId.current = requestAnimationFrame(step);
-    }, [startTimerFromAngle, cancelSettingAnimations]);
+    }, [cancelSettingAnimations]);
 
     const resetAutoSwitchMode = useCallback(() => {
         if (wasAutoSwitchedRef.current) {
@@ -528,16 +527,17 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         stopCelebrationAndReset(e);
         return;
       }
-      if (isLockedRef.current) return;
+      if (isLockedRef.current || timeDataRef.current) return;
 
       wasAutoSwitchedToMinRef.current = false;
       cancelAllTimersAndAnimations();
       resetAutoSwitchMode();
-      animateAngle((value / 60) * 360, true);
+      animateAngle((value / 60) * 360);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [stopCelebrationAndReset, cancelAllTimersAndAnimations, animateAngle, resetAutoSwitchMode]);
 
     const handleUnitChange = useCallback((newUnit: TimeUnit) => {
+        if (timeDataRef.current) return;
         // In an auto mode every selection is explicit (reset, confirm or jump ahead)
         const isAutoMode = wasAutoSwitchedRef.current || wasAutoSwitchedToMinRef.current;
         if (!isAutoMode && timeUnitRef.current === newUnit) return;
@@ -550,6 +550,19 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         setIsDetailView(newUnit === 'sec');
         setAngle(0);
     }, [cancelAllTimersAndAnimations, stopCelebrationAndReset]);
+
+    /** Leaves the paused state: from now on the dial shows a new time that waits for play */
+    const beginSetting = useCallback(() => {
+        setIsPaused(false);
+        writeStorage(null);
+
+        if (wasAutoSwitchedRef.current) {
+            // Back to the minute dial, even if the timer was set in hours: the dial under the finger stays
+            wasAutoSwitchedRef.current = false;
+            setTimeUnit('min');
+            setIsDetailView(false);
+        }
+    }, []);
 
     const handleInteractionStart = useCallback((e: React.MouseEvent | React.TouchEvent) => {
         // Ignore duplicate start events during dragging (happens with touch on SVG elements)
@@ -571,7 +584,8 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
           return;
         }
 
-        if (isLockedRef.current) return;
+        // A running timer can only be paused
+        if (isLockedRef.current || timeDataRef.current) return;
 
         // Only the dial face and the handle (which overlaps its edge) start a drag. An ongoing drag may leave the face.
         const point = tapPoint(e.nativeEvent as MouseEvent | TouchEvent);
@@ -584,21 +598,8 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
             : isOnDialFace(point.x, point.y, rect);
         if (!onHandle && !isOnFace) return;
 
-        const td = timeDataRef.current;
-        const remaining = td ? Math.max(0, td.duration - (Date.now() - td.startTime)) : null;
-        pauseTimer();
-        setIsPaused(false);
-        setIsKeyboardSetting(false);
-
-        if (wasAutoSwitchedRef.current) {
-            // Back to the minute dial, even if the timer was set in hours: the dial under the finger stays
-            wasAutoSwitchedRef.current = false;
-            setTimeUnit('min');
-            setIsDetailView(false);
-        }
-
         cancelSettingAnimations();
-        interactionStartRef.current = { time: Date.now(), x: point.x, y: point.y, remaining };
+        interactionStartRef.current = { time: Date.now(), x: point.x, y: point.y, onHandle };
         // Grabbing the handle continues from the current time, anywhere else the pointer sets it
         const hours = angleToMs(angleRef.current, 'hr') / HOUR_MS;
         const index = hourSlotsFor(hours * HOUR_MS) - 1;
@@ -609,7 +610,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
         // Fire-and-forget: audio init must not block drag start
         void sounds.warmUp();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [pauseTimer, cancelSettingAnimations, stopCelebrationAndReset]);
+    }, [cancelSettingAnimations, stopCelebrationAndReset]);
 
     const handleInteractionMove = useCallback((e: MouseEvent | TouchEvent) => {
       if (!isDraggingRef.current || !containerRef.current) return;
@@ -627,14 +628,17 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
 
       const start = interactionStartRef.current;
       if (isHourMode && start && Math.hypot(point.clientX - start.x, point.clientY - start.y) < TAP_SLOP_PX) return;
-      interactionStartRef.current = null;
+      if (start) {
+        interactionStartRef.current = null;
+        beginSetting();
+      }
 
       // Snap to the unit step when the finger rests
       const scheduleSnap = () => {
         if (snapTimeoutRef.current) clearTimeout(snapTimeoutRef.current);
         snapTimeoutRef.current = setTimeout(() => {
           if (!isDraggingRef.current) return;
-          animateAngle(snapAngle(angleRef.current, timeUnitRef.current), false);
+          animateAngle(snapAngle(angleRef.current, timeUnitRef.current));
         }, 800);
       };
 
@@ -678,7 +682,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
 
       scheduleSnap();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [animateAngle, cancelSettingAnimations]);
+    }, [animateAngle, beginSetting, cancelSettingAnimations]);
 
     const handleInteractionEnd = useCallback(() => {
         if (!isDraggingRef.current) return;
@@ -690,34 +694,28 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
             snapTimeoutRef.current = null;
         }
 
-        const startInfo = interactionStartRef.current;
+        const tap = interactionStartRef.current;
         interactionStartRef.current = null;
-
-        // Hour circles don't move the time while pressed, so there a longer press is a tap as well
-        const isHourMode = timeUnitRef.current === 'hr';
-        if (startInfo && (isHourMode || (Date.now() - startInfo.time) < 200)) {
-            if (isCelebrationInProgress(false)) return;
-            if (startInfo.remaining !== null) {
-                // Tap on a running dial: keep running
-                startTimer(startInfo.remaining, hourCountRef.current);
-                return;
-            }
-            const rect = containerRef.current?.getBoundingClientRect();
-            if (isHourMode && rect) {
-                // Tap on a circle: fill up to and including it
-                const { nearest } = locateOnHourRow(startInfo.x, startInfo.y, rect, hourCountRef.current);
-                animateAngle(msToAngle((nearest.index + 1) * HOUR_MS, 'hr'), true);
-                return;
-            }
-            animateAngle(0, true);
+        if (!tap) {
+            animateAngle(snapAngle(angleRef.current, timeUnitRef.current));
+            setHourSlots(null);
             return;
         }
 
-        if (!interruptedRef.current) {
-            animateAngle(snapAngle(angleRef.current, timeUnitRef.current), true);
+        if (timeUnitRef.current === 'hr') {
+            // Tap on a circle: fill up to and including it
+            const rect = containerRef.current?.getBoundingClientRect();
+            if (!rect) return;
+            const { nearest } = locateOnHourRow(tap.x, tap.y, rect, hourCountRef.current);
+            beginSetting();
+            animateAngle(msToAngle((nearest.index + 1) * HOUR_MS, 'hr'));
+            setHourSlots(null);
+        } else if (!tap.onHandle && Date.now() - tap.time < 200) {
+            // Tap on the dial face resets; a tap on the handle or a resting finger changes nothing
+            beginSetting();
+            animateAngle(0);
         }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [animateAngle, startTimer]);
+    }, [animateAngle, beginSetting]);
 
     const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
         // Locked: keys can still end a celebration, but not change the time
@@ -725,26 +723,19 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
 
         const unit = timeUnitRef.current;
         const stepAngle = msToAngle(SNAP_UNIT_MS[unit], unit);
+        const current = settingTargetRef.current ?? angleRef.current;
         let target: number;
 
         switch (e.key) {
-            case 'ArrowUp': case 'ArrowRight': target = angleRef.current + stepAngle; break;
-            case 'ArrowDown': case 'ArrowLeft': target = angleRef.current - stepAngle; break;
-            case 'PageUp': target = angleRef.current + 5 * stepAngle; break;
-            case 'PageDown': target = angleRef.current - 5 * stepAngle; break;
+            case 'ArrowUp': case 'ArrowRight': target = current + stepAngle; break;
+            case 'ArrowDown': case 'ArrowLeft': target = current - stepAngle; break;
+            case 'PageUp': target = current + 5 * stepAngle; break;
+            case 'PageDown': target = current - 5 * stepAngle; break;
             case 'Home': target = 0; break;
             case 'End': target = 360; break;
             case 'Enter': case ' ':
                 e.preventDefault();
-                if (keyboardStartTimeoutRef.current) {
-                    // Start immediately instead of waiting for the debounce
-                    clearTimeout(keyboardStartTimeoutRef.current);
-                    keyboardStartTimeoutRef.current = null;
-                    setIsKeyboardSetting(false);
-                    startTimerFromAngle(angleRef.current);
-                } else {
-                    togglePause();
-                }
+                togglePause();
                 return;
             default: return;
         }
@@ -754,21 +745,12 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
             stopCelebrationAndReset();
             return;
         }
+        if (timeDataRef.current) return;
 
-        pauseTimer();
-        setIsPaused(false);
-        cancelSettingAnimations();
-        const newAngle = snapAngle(Math.min(360, Math.max(0, target)), unit);
-        setAngle(newAngle);
-        setIsKeyboardSetting(true);
-        keyboardStartTimeoutRef.current = setTimeout(() => {
-            keyboardStartTimeoutRef.current = null;
-            setIsKeyboardSetting(false);
-            if (newAngle > 0) startTimerFromAngle(newAngle);
-            else cancelAllTimersAndAnimations();
-        }, KEYBOARD_START_DELAY_MS);
+        cancelAllTimersAndAnimations();
+        setAngle(snapAngle(Math.min(360, Math.max(0, target)), unit));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [pauseTimer, cancelSettingAnimations, startTimerFromAngle, togglePause, stopCelebrationAndReset, cancelAllTimersAndAnimations]);
+    }, [togglePause, stopCelebrationAndReset, cancelAllTimersAndAnimations]);
 
     const handleMuteToggle = async (e: React.MouseEvent) => {
       e.stopPropagation();
@@ -992,20 +974,30 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
 
     useEffect(() => () => {
         if (interruptTimeoutRef.current) clearTimeout(interruptTimeoutRef.current);
-        if (keyboardStartTimeoutRef.current) clearTimeout(keyboardStartTimeoutRef.current);
     }, []);
 
     // --- Derived display ---------------------------------------------------------------
 
     const isRunning = timeData !== null;
-    const showClock = (isRunning || isPaused) && !isDragging && !isKeyboardSetting;
-    const isSetting = !showClock && angle > 0;
+    const showClock = (isRunning || isPaused) && !isDragging;
     const hideRainbow = animationState === 'bursting' || isCelebrating;
     const setMs = angleToMs(snapAngle(angle, timeUnit), timeUnit);
     const setValue = formatSetValue(setMs, timeUnit);
+    // A new time is shown, being dragged or waiting for play
+    const isSet = !showClock && setMs > 0;
+    const isSettable = !isRunning && !isImmersive && !hideRainbow && !isAlarmPlaying;
+    const canPlay = !isRunning && !isDragging && !isImmersive && (isPaused || isSet);
+
+    // The previewed end time moves on while the set time waits for play
+    const [, refreshPreview] = useReducer((n: number) => n + 1, 0);
+    useEffect(() => {
+        if (!isSet) return;
+        const interval = setInterval(refreshPreview, 5000);
+        return () => clearInterval(interval);
+    }, [isSet]);
 
     // Nothing set, running, paused or celebrating
-    const isHintIdle = !isRunning && !isPaused && !isDragging && !isKeyboardSetting && angle === 0
+    const isHintIdle = !isRunning && !isPaused && !isDragging && angle === 0
         && !hideRainbow && !isAlarmPlaying && !isRaining && !isImmersive;
     const hint: DialHint = isHintIdle && timeUnit !== 'hr' && hintPhase !== 'done' ? hintPhase : 'none';
 
@@ -1030,10 +1022,11 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
 
     const hub: HubContent = useMemo(() => {
         if (hint !== 'none') return { kind: 'hint' };
-        if (showClock) return { kind: 'clock', value: formatClock(remainingSec * 1000), paused: isPaused };
-        if (isSetting) return { kind: 'set', value: setValue.value, unit: setValue.unit };
+        if (canPlay) return { kind: 'play' };
+        if (showClock) return { kind: 'clock', value: formatClock(remainingSec * 1000) };
+        if (isSet) return { kind: 'set', value: setValue.value, unit: setValue.unit };
         return { kind: 'empty' };
-    }, [hint, showClock, isSetting, isPaused, remainingSec, setValue.value, setValue.unit]);
+    }, [hint, canPlay, showClock, isSet, remainingSec, setValue.value, setValue.unit]);
 
     const endTimeLabel = useMemo(() => {
         if (!timeData) return '';
@@ -1041,20 +1034,22 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
     }, [timeData]);
 
     // While setting, preview when the timer would end if started now
-    const setEndLabel = isSetting && setMs > 0 ? `ends at ${formatTimeOfDay(Date.now() + setMs)}` : '';
-    const withSetEnd = (action: string) => (setEndLabel ? `${setEndLabel} – ${action}` : action);
+    const setEndLabel = isSet ? `ends at ${formatTimeOfDay(Date.now() + setMs)}` : '';
 
     const caption = hideRainbow ? ''
-        : isDragging ? withSetEnd('release to start')
-        : isKeyboardSetting ? withSetEnd('press Enter to start')
-        : isPaused ? (isImmersive ? 'paused – exit fullscreen to resume' : 'paused – tap the center to resume')
-        : isRunning ? `ends at ${endTimeLabel}`
+        : isDragging ? (setEndLabel ? `${setEndLabel} – release to set` : 'release to set')
+        : isPaused ? (isImmersive ? 'paused – exit fullscreen to resume' : `${formatClock(remainingSec * 1000)} left – paused`)
+        : isRunning ? `ends at ${endTimeLabel}${isImmersive ? '' : ` – tap the ${timeUnit === 'hr' ? 'time' : 'center'} to pause`}`
         : isHintIdle ? (timeUnit === 'hr' ? IDLE_CAPTION_HR : IDLE_CAPTION)
-        : setEndLabel;
+        : !isSet ? ''
+        : isImmersive ? 'exit fullscreen to start'
+        : `${setValue.value} ${setValue.unit} · ${setEndLabel}`;
+    // While the hub shows the play button, the caption is the only place with the time
+    const isCaptionProminent = hub.kind === 'play';
 
     const ariaMax = timeUnit === 'hr' ? 12 : 60;
     const ariaUnit = timeUnit === 'hr' ? 'hours' : timeUnit === 'min' ? 'minutes' : 'seconds';
-    const ariaValueText = `${formatSpoken(showClock ? remainingSec * 1000 : setMs)}${isPaused ? ', paused' : isRunning ? ' remaining' : ''}`;
+    const ariaValueText = `${formatSpoken(showClock ? remainingSec * 1000 : setMs)}${isPaused ? ', paused' : isRunning ? ' remaining' : canPlay ? ', ready to start' : ''}`;
 
     const muteButton = (
         <button
@@ -1085,6 +1080,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
             mode={displayUnitModeForSwitch}
             sliderMode={sliderModeForSwitch}
             onUnitChange={handleUnitChange}
+            disabled={isRunning}
         />
     );
 
@@ -1098,7 +1094,7 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
                     role="slider"
                     tabIndex={0}
                     aria-label={`Timer (${ariaUnit})`}
-                    aria-readonly={isImmersive}
+                    aria-readonly={isImmersive || isRunning}
                     aria-valuemin={0}
                     aria-valuemax={ariaMax}
                     aria-valuenow={Math.round((angle / 360) * ariaMax * 10) / 10}
@@ -1125,12 +1121,12 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
                             showElapsed={isDetailView && wasAutoSwitchedRef.current}
                             hideRainbow={hideRainbow}
                             hint={hint}
-                            hoverHandle={isHintIdle}
+                            showHandle={isSettable}
                             isDragging={isDragging}
                             locked={isImmersive}
                             particles={explosionParticles}
                             hub={hub}
-                            hubInteractive={(isRunning || isPaused) && !isImmersive}
+                            hubInteractive={canPlay || (isRunning && !isImmersive)}
                             onHubActivate={togglePause}
                             onQuickSet={handleQuickSet}
                             svgRef={svgRef}
@@ -1138,12 +1134,18 @@ export function RainbowTimer({ isFullscreen, isImmersive, onEnterFullscreen, isP
                     )}
                     <p
                         aria-hidden="true"
-                        className="pointer-events-none absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap text-[13px] text-muted-foreground transition-opacity duration-200"
+                        className={cn("pointer-events-none absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap text-muted-foreground transition-opacity duration-200", isCaptionProminent ? "text-base font-bold" : "text-[13px]")}
                         style={{ opacity: caption ? 1 : 0 }}
                     >
                         {caption || ' '}
                     </p>
                 </div>
+                {/* The dial's SVG is hidden from screen readers; the keyboard uses Enter on the slider */}
+                {(canPlay || (isRunning && !isImmersive)) && (
+                    <button type="button" tabIndex={-1} className="sr-only pointer-events-auto" onClick={togglePause}>
+                        {isRunning ? 'Pause timer' : isPaused ? 'Resume timer' : 'Start timer'}
+                    </button>
+                )}
         </div>
 
         {hasMounted && !isImmersive && (
